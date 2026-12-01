@@ -1143,8 +1143,11 @@ not understood, and, as section 24 then allowed, was logged as a new task (G-000
 - **Never a new task.** A Staff member's email that belongs to an existing task is handled as an
   update: understood (AI, else rules) → the usual flow; not understood → a hint, and nothing
   changes. It is never logged as a new request. Exceptions, which stay requests:
-  - forwarded mail and mail with a `PROMPT:` line that is not a reply in the task's thread;
-  - a new email from someone outside Staff (they cannot update tasks);
+  - forwarded mail and mail with a `PROMPT:` line, unless it is in the request's thread or has
+    `[GRC] G-0008` in the subject (a reply to the bot's email about that task: a Doer's
+    "PROMPT: I'm finished, send this to Pak Dicki" is G-0008's review, never a new task);
+  - a new email from someone outside Staff (they cannot update tasks). Their reply in the
+    request's thread or to a `[GRC] G-0008` email goes to G-0008's Notes, with no reply;
   - a new email naming a task that the sender answers with **NEW** after the hint (D15).
 - **Not understood.** With a file and the task in Not Started / In Progress / Returned: "I read
   this as: send it for review with the attached file", shown before → after with the reviewer

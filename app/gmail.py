@@ -957,19 +957,24 @@ def _task_message(
     G-0008` in the subject, or the task ID in the text) is an update to that task, never a new
     request (section 30). Understood: handled as usual. Not understood: a hint reply (or "did you
     mean: review?" when a file is attached), the text in the task's Notes, nothing else changes.
-    False: it names no existing task, or it is forwarded mail or has a PROMPT line and is not a
-    reply in a task's thread (those are new requests)."""
+    False: it names no existing task, or it is forwarded mail or has a PROMPT line and is neither
+    in the request's thread nor tagged `[GRC] G-xxxx` in the subject (those are new requests)."""
     store = services.store
     task_id, named = _task_of(store, message, logged)
     if not named:
         return False
     in_thread = bool(logged)
-    if not in_thread and not _may_be_update(message):
+    # `[GRC] G-0008` in the subject: a reply to the bot's own email about that task, even when
+    # Gmail split the thread. A PROMPT line or a forward there is still about G-0008 (1 Dec 2026:
+    # "PROMPT: I'm finished, please send this to Pak Dicki" must not become a new task).
+    tag = _TASK_SUBJECT.search(message.subject or "")
+    about_task = in_thread or bool(tag and tag.group(1) == task_id)
+    if not about_task and not _may_be_update(message):
         return False
     person = _staff_sender(store, message)
-    if person is None and not in_thread:
+    if person is None and not about_task:
         return False  # someone outside the team cannot update a task: their new email is intake
-    if person is None:  # outside the team, in the request's thread: noted, no automatic reply
+    if person is None:  # outside the team, replying about the task: noted, no automatic reply
         task = next((t for t in store.tasks() if t.id == task_id), None) if task_id else None
         if task is not None:
             _note_task(services, message, task)

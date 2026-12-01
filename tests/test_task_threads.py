@@ -118,6 +118,36 @@ def test_review_phrase_with_a_file_and_the_ai_off_uses_the_rules():
     assert new_tasks(services) == []
 
 
+def test_a_prompt_line_in_a_reply_to_the_task_email_is_still_about_the_task():
+    """The Doer writes PROMPT: by habit and Gmail split the thread: still G-xxxx's review."""
+    services, gmail, task, assignment = world()
+    send(gmail, services, "r1", "PROMPT: I'm finished, please send this to Staff K for review",
+         thread_id="thread-unknown-to-the-bot", subject=f"Re: {assignment.subject}",
+         attachments=[XLSX])  # fmt: skip
+    assert f"Kirim {task.id} untuk review ke Staff K" in last_reply(gmail)
+    assert new_tasks(services) == []
+
+
+def test_the_ai_reads_the_reply_first_when_gemini_works():
+    reading = {"task_id": None, "intent": "review", "progress": None, "note": None,
+               "requested_date": None, "reply_to_user": "", "confidence": 0.9}  # fmt: skip
+    ai = FakeAIProvider(reply=reading)
+    services, gmail, task, assignment = world(ai=ai)
+    thread = assignment_thread(services, task.id)
+    send(gmail, services, "r1", "ini sudah siap, tolong teruskan ke atasan ya", thread_id=thread,
+         subject=f"Re: {assignment.subject}")  # fmt: skip
+    assert ai.reply_calls  # no rule knows these words (and no file): only the AI's reading can
+    assert f"Kirim {task.id} untuk review" in last_reply(gmail)
+    assert not any(k.startswith("ai:") for k in services.store.failures())
+
+
+def test_an_outsider_replying_to_the_task_email_is_noted_not_logged():
+    services, gmail, task, assignment = world()
+    send(gmail, services, "r1", "Thanks, noted", sender_email="partner@example.com",
+         thread_id="thread-unknown-to-the-bot", subject=f"Re: {assignment.subject}")  # fmt: skip
+    assert new_tasks(services) == [] and "Thanks, noted" in now_task(services, task.id).notes
+
+
 # --- not understood: a hint, never a new task --------------------------------------------------
 
 
