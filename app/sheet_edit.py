@@ -157,6 +157,10 @@ def by_ai(ai: AIProvider, masked_text: str, store: SheetStore, today: date) -> E
             "n_changes": len(reading.changes) if reading else 0,
         },
     )  # fmt: skip
+    if error_type:
+        from app import ai_health
+
+        ai_health.record(store, error_type)
     if reading is None or reading.confidence < MIN_CONFIDENCE:
         return None
     return reading

@@ -478,13 +478,20 @@ def _modify(gmail: GmailClient, message_id: str, add: list[str], remove: list[st
 def _note_reply(services: Services, message: GmailMessage, logged_ids: list[str]) -> None:
     """Add a reply's text to the Notes of the task its thread produced."""
     task = next((t for t in (services.store.task_by_source_id(i) for i in logged_ids) if t), None)
-    if task is None:
-        return
+    if task is not None:
+        _note_task(services, message, task)
+
+
+def _note_task(services: Services, message: GmailMessage, task: Any) -> None:
+    """Add an email's text (and its file names) to a task's Notes, with an AuditLog row."""
     # Light clean only: drop the quoted chain but keep short replies such as "Terima kasih, noted".
     text = " ".join(strip_noise(message.body_text).split()) or "(no text)"
     if len(text) > REPLY_NOTE_CHARS:
         text = text[: REPLY_NOTE_CHARS - 1] + "…"
-    line = f"Reply from {message.sender_email} on {message.received_at:%d %b %Y %H:%M}: {text}"
+    names = [a.filename for a in _real_files(message)]
+    files = f" (files: {', '.join(names)}, kept in the bot mailbox)" if names else ""
+    line = (f"Reply from {message.sender_email} on {message.received_at:%d %b %Y %H:%M}: "
+            f"{text}{files}")  # fmt: skip
     notes = f"{task.notes}\n{line}" if task.notes else line
     services.store.update_task(task.id, {"Notes": notes})
     try:
@@ -557,6 +564,13 @@ def _thread_reply(
         raise
     except Exception as error:
         logger.error("command_reply_failed", extra={"error_type": type(error).__name__})
+        try:  # no silent drop (section 30): the message was handled, the reply did not go
+            store.upsert_failure(FailureRow(key=f"reply:{message.id}", count=1,
+                                            last_error=type(error).__name__,
+                                            last_at=clock.now()))  # fmt: skip
+        except Exception as write_error:
+            logger.error("failure_count_not_saved",
+                         extra={"error_type": type(write_error).__name__})  # fmt: skip
 
 
 def _propose_by_email(
@@ -577,7 +591,13 @@ def _propose_by_email(
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
                               email_id=message.id if files else "", intake=intake,
                               thread_id=message.thread_id)  # fmt: skip
-    summary = replies.describe(command, task, [f.filename for f in files])
+    reviewer = ""
+    if command.name == "review" and task is not None:
+        from app.route import default_reviewer
+
+        found = default_reviewer(task.reviewer, task.doer, store.staff())
+        reviewer = found.name if found is not None else ""
+    summary = replies.describe(command, task, [f.filename for f in files], reviewer)
     if replies.propose(store, person.name, "Email", pending, clock.now()):
         cancel = (
             "Reply NO if this is a new request instead: it is then logged as one."
@@ -651,6 +671,21 @@ def _email_confirmation(
     pending = replies.Pending.load(convo.value)
     if pending.thread_id and message.thread_id != pending.thread_id:
         return False  # an answer counts only in the thread that asked (a forged sender: QA6-C1)
+    if pending.name == "new_request":  # section 30: "reply NEW" after a hint
+        replies.drop_confirm(store, person.name)
+        if not NEW_REQUEST.match(first):
+            if not replies.is_no(first):
+                return False  # something else: handled as usual
+            _modify(gmail, pending.message_id, [], [INBOX])
+            _thread_reply(gmail, store, message, "OK, nothing was logged.", person.name, "",
+                          "command")  # fmt: skip
+        else:
+            result = _log_request(gmail, services, gmail.get_message(pending.message_id))
+            done = f"Logged your email as a new request: {result.task_id}."
+            _thread_reply(gmail, store, message, done, person.name, result.task_id or "",
+                          "command")  # fmt: skip
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+        return True
     if not (replies.is_no(first) or replies.is_yes(first)):
         replies.drop_confirm(store, person.name)  # anything else drops the question
         return False
@@ -746,14 +781,16 @@ def _outbox_reply(
     if person is not None and _understood_email(gmail, services, message, person, task_id,
                                                 sheet_url):  # fmt: skip
         return True
-    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+    if person is not None and task_id is not None:  # never silent (section 30)
+        _not_understood(gmail, services, message, person, task_id, offer_new=False)
+        return True
     task = next((t for t in store.tasks() if t.id == task_id), None) if task_id else None
     if task is not None:
-        _note_reply(services, message, [task.source_id] if task.source_id else [])
-        if task.source_id:
-            return True
-    _thread_reply(gmail, store, message, REMINDER_HELP, person.name if person else "",
-                  task_id or "", "reply")  # fmt: skip
+        _note_task(services, message, task)
+    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+    if person is not None or task is None:
+        _thread_reply(gmail, store, message, REMINDER_HELP, person.name if person else "",
+                      task_id or "", "reply")  # fmt: skip
     return True
 
 
@@ -784,6 +821,10 @@ def _understood_email(
         text, person, mine, task_id, services.ai, config.ai_provider != "Off",
         config.mask_emails_for_ai, today, has_files=bool(_real_files(message)),
     )  # fmt: skip
+    if understood.ai_error:
+        from app import ai_health
+
+        ai_health.record(store, understood.ai_error)
     kind, command = understood.kind, understood.command
     if kind in ("nothing", "request"):
         return False
@@ -880,6 +921,136 @@ def _manager_edit(
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD] if new_email else [UNREAD, INBOX])
     logger.info("prompt_edit_proposed", extra={"n_changes": len(good)})
     return True
+
+
+NEW_REQUEST = re.compile(r"^\W*(?:new|new request|baru|request baru|permintaan baru)\b", re.I)
+
+
+def _task_of(store: Any, message: GmailMessage, logged: list[str]) -> tuple[str | None, list[str]]:
+    """The task an email belongs to (DESIGN section 30), and every existing task ID it names:
+    the request's own thread, then `[GRC] G-0008` in the subject, then exactly one existing
+    task ID in the subject or the text (quoted mail left out). The bot's own threads are
+    matched before this, by `_outbox`."""
+    from app.commands import task_ids_in
+
+    for source_id in logged:
+        task = store.task_by_source_id(source_id)
+        if task is not None:
+            return task.id, [task.id]
+    known = {t.id for t in store.tasks() if t.id}
+    tagged = _TASK_SUBJECT.search(message.subject or "")
+    if tagged and tagged.group(1) in known:
+        return tagged.group(1), [tagged.group(1)]
+    text = f"{message.subject or ''}\n{strip_noise(message.body_text) or ''}"
+    named = [i for i in task_ids_in(text) if i in known]
+    return (named[0] if len(named) == 1 else None), named
+
+
+def _task_message(
+    gmail: GmailClient,
+    services: Services,
+    message: GmailMessage,
+    logged: list[str],
+    sheet_url: str,
+) -> bool:
+    """An email that belongs to an existing task (a reply in its request thread, `[GRC]
+    G-0008` in the subject, or the task ID in the text) is an update to that task, never a new
+    request (section 30). Understood: handled as usual. Not understood: a hint reply (or "did you
+    mean: review?" when a file is attached), the text in the task's Notes, nothing else changes.
+    False: it names no existing task, or it is forwarded mail or has a PROMPT line and is neither
+    in the request's thread nor tagged `[GRC] G-xxxx` in the subject (those are new requests)."""
+    store = services.store
+    task_id, named = _task_of(store, message, logged)
+    if not named:
+        return False
+    in_thread = bool(logged)
+    # `[GRC] G-0008` in the subject: a reply to the bot's own email about that task, even when
+    # Gmail split the thread. A PROMPT line or a forward there is still about G-0008 (1 Dec 2026:
+    # "PROMPT: I'm finished, please send this to Pak Dicki" must not become a new task).
+    tag = _TASK_SUBJECT.search(message.subject or "")
+    about_task = in_thread or bool(tag and tag.group(1) == task_id)
+    if not about_task and not _may_be_update(message):
+        return False
+    person = _staff_sender(store, message)
+    if person is None and not about_task:
+        return False  # someone outside the team cannot update a task: their new email is intake
+    if person is None:  # outside the team, replying about the task: noted, no automatic reply
+        task = next((t for t in store.tasks() if t.id == task_id), None) if task_id else None
+        if task is not None:
+            _note_task(services, message, task)
+        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+        logger.info("task_message_noted", extra={"task_id": task_id or ""})
+        return True
+    if task_id is None:
+        hint = (f"This email names {', '.join(named)}. Nothing changed. Send one message per "
+                f"task, e.g. status {named[0]}, or reply in that task's email thread.")  # fmt: skip
+        _thread_reply(gmail, store, message, hint, person.name, "", "reply")
+        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+        return True
+    new_email = not in_thread and not outbox.by_thread(store, message.thread_id)
+    if _understood_email(gmail, services, message, person, task_id, sheet_url,
+                         new_email=new_email):  # fmt: skip
+        return True
+    _not_understood(gmail, services, message, person, task_id, offer_new=new_email,
+                    request_thread=in_thread)  # fmt: skip
+    return True
+
+
+def _not_understood(
+    gmail: GmailClient,
+    services: Services,
+    message: GmailMessage,
+    person: Any,
+    task_id: str,
+    offer_new: bool,
+    request_thread: bool = False,
+) -> None:
+    """A Staff member's email about a task that neither the AI nor the rules understood. With a
+    file: "Did you mean: review G-0008?" (shown before → after, saved on YES). Otherwise the
+    text goes to the task's Notes and the sender gets a hint; nothing changes. `offer_new`: a
+    new email (not a reply) may be a new request after all; "NEW" in reply logs it (D15)."""
+    from app import replies
+    from app.commands import Command
+    from app.lifecycle import REVIEWABLE
+
+    store = services.store
+    task = next((t for t in store.tasks() if t.id == task_id), None)
+    if task is not None and _real_files(message) and task.status in REVIEWABLE:
+        meant = "I read this as: send it for review with the attached file."
+        _propose_by_email(gmail, store, message, person, Command("review", task_id),
+                          intake=offer_new, extra=meant)  # fmt: skip
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD] if offer_new else [UNREAD, INBOX])
+        logger.info("task_message_review_offered", extra={"task_id": task_id})
+        return
+    if task is not None:
+        _note_task(services, message, task)
+    if request_thread:  # a reply in the request's own thread ("terima kasih, noted"): noted
+        noted = (
+            f"Added to {task_id}'s notes; nothing else changed. To update the task, reply with "
+            f"one line, e.g. status {task_id} or review {task_id} with the file."
+        )
+        _thread_reply(gmail, store, message, noted, person.name, task_id, "reply")
+        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+        logger.info("task_message_noted", extra={"task_id": task_id})
+        return
+    lines = [
+        f"I couldn't tell what to change on {task_id}, so nothing changed (your message is in "
+        "its notes). Reply with one line, for example:",
+        f"  review {task_id}   (attach the file)",
+        f"  {task_id} 70   (progress)",
+        f"  blocked {task_id} <reason>",
+        f"  submitted {task_id} <how and when>",
+        f"  status {task_id}",
+    ]
+    if offer_new and replies.propose(
+        store, person.name, "Email",
+        replies.Pending("new_request", None, "", message.id, thread_id=message.thread_id),
+        clock.now(),
+    ):  # fmt: skip
+        lines += ["", "If this email is a new request, reply NEW and it is logged as one."]
+    _thread_reply(gmail, store, message, "\n".join(lines), person.name, task_id, "reply")
+    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD] if offer_new else [UNREAD, INBOX])
+    logger.info("task_message_hint", extra={"task_id": task_id})
 
 
 def _may_be_update(message: GmailMessage) -> bool:
@@ -1133,6 +1304,9 @@ def process_inbox(
                 continue
             if fresh and _email_command(gmail, services, message, logged, sheet_url):
                 run.commands += 1
+                continue
+            if fresh and _task_message(gmail, services, message, logged, sheet_url):
+                run.replies += 1  # belongs to an existing task: never a new one (section 30)
                 continue
             if fresh and not logged and _staff_update(gmail, services, message, sheet_url):
                 run.commands += 1  # a new email about an open task (section 24)

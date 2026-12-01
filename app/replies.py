@@ -43,6 +43,7 @@ class Understanding:
     step: str = ""  # for kind "ask": the question to start (blocked_reason, extension_date, …)
     ai_text: str = ""
     guessed: bool = False  # the task is only the person's one open task (nothing named it)
+    ai_error: str = ""  # the AI failed for this message (section 30 alert)
 
 
 @dataclass
@@ -162,6 +163,10 @@ def understand(
         named_task = known
         understood = _by_rules(text, known, single, tasks, has_files)
     understood.guessed = named_task is None and understood.task_id is not None
+    if ai_on and text.strip() and reading is None:  # the reader ran for this message
+        from app import ai_health
+
+        understood.ai_error = ai_health.last_error()
     return understood
 
 
@@ -169,6 +174,34 @@ def readable_submission(text: str) -> bool:
     from app import clock, submission
 
     return bool(text.strip()) and submission.read(text, clock.now()) is not None
+
+
+_REVIEW_WORDS = re.compile(
+    r"\b(?:review|reviu|direview|di-review|for (?:your )?review|please (?:review|check)|"
+    r"minta (?:di)?(?:review|cek|periksa)|tolong (?:di)?(?:review|cek|periksa))\b",
+    re.IGNORECASE,
+)
+_DONE_WORDS = re.compile(
+    r"\b(?:i'?m done|i am done|done|finished|completed|selesai|beres|kelar)\b", re.IGNORECASE
+)
+
+
+def _by_phrase(
+    text: str, known: str | None, tasks: dict[str, Task], has_files: bool
+) -> Understanding | None:
+    """Plain words the commands do not cover, for a task already known from the thread or an
+    ID (DESIGN section 30): "please review" / "minta review", or "I'm done" / "sudah selesai"
+    with a file attached, is the review command (shown before → after, saved on YES). After
+    approval the next step is the submission report, so it asks how it was submitted."""
+    if known is None:
+        return None
+    asks_review = bool(_REVIEW_WORDS.search(text))
+    if not asks_review and not (has_files and _DONE_WORDS.search(text)):
+        return None
+    task = tasks.get(known)
+    if task is not None and task.status == "Approved" and not asks_review:
+        return Understanding("ask", task_id=known, step="submit_how")
+    return Understanding("change", Command("review", known), known)
 
 
 def _by_rules(
@@ -183,7 +216,7 @@ def _by_rules(
     if command is None and _HALF.match(plain) and context:
         command = Command("progress", None, "50")
     if command is None:
-        return Understanding("nothing", task_id=known)
+        return _by_phrase(text, known, tasks, has_files) or Understanding("nothing", task_id=known)
     if command.name in ("mine", "today", "week", "all", "recurring", "files", "pause", "resume",
                         "status"):  # fmt: skip
         return Understanding("now", command, command.task_id or known)
@@ -218,7 +251,9 @@ def _date_text(value: str) -> str:
         return value
 
 
-def describe(command: Command, task: Task | None, files: list[str] | None = None) -> str:
+def describe(
+    command: Command, task: Task | None, files: list[str] | None = None, reviewer: str = ""
+) -> str:
     """The change in one line, for "Benar?" / "Reply YES to confirm". With the task known it
     shows what the Sheet holds now and what it becomes (section 24): "Progress G-0012: 40% →
     70%", "Status G-0012: In Progress → On Hold"."""
@@ -245,7 +280,8 @@ def describe(command: Command, task: Task | None, files: list[str] | None = None
         before = f"due {_due_text(task.due_date)} → " if task is not None else "mundur ke "
         return f"Minta {tid} {before}{_date_text(value)} (manager yang memutuskan)"
     if command.name == "review":
-        return f"Kirim {tid} untuk review – {moved('In Review')}{with_files}"
+        to = f" ke {reviewer}" if reviewer else ""
+        return f"Kirim {tid} untuk review{to} – {moved('In Review')}{with_files}"
     if command.name == "done":
         return f"{tid} selesai – {moved('Done')}{with_files}"
     if command.name == "sheet_edit":  # section 29: the cells, before → after

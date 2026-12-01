@@ -124,7 +124,10 @@ def read_reply(
 ) -> ReplyReading | None:
     """The AI's reading, or None when the caller must fall back to the rules: AI off, a failure
     or timeout (after one retry), invalid JSON, or confidence under 0.6. Never raises."""
+    from app import ai_health
+
     reader = getattr(provider, "read_reply", None)
+    ai_health.note_error("")
     if isinstance(provider, NullProvider) or reader is None:
         return None
     prompt = build_prompt(masked_text, role, tasks, linked, today)
@@ -160,6 +163,7 @@ def read_reply(
         )
         if reading is not None:
             return reading if confident else None
+        ai_health.note_error(error_type)  # a failure, not low confidence (section 30)
         if error_type in ("NotConfigured", "InvalidResponse"):
             return None  # a retry would not help
     return None

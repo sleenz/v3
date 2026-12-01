@@ -221,7 +221,8 @@ def test_reply_in_a_logged_thread_goes_to_notes_not_a_new_task():
     )
     assert "old" not in task.notes  # the quoted chain is dropped
     assert gmail.labels("m2") == {REPLY_LABEL}
-    assert len(gmail.replies) == 1  # no acknowledgement for the reply
+    assert len(gmail.replies) == 2  # no new acknowledgement; a short "added to notes" reply
+    assert "Added to G-0001's notes" in gmail.replies[-1][1].text  # section 30: never silent
     audit = svc.store.backend.tabs["AuditLog"]
     assert audit[-1][audit[0].index("Action")] == "'Reply noted"
 
