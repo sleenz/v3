@@ -419,6 +419,10 @@ def process_request(raw: RawRequest, services: Services, today: date | None = No
             [attachment.filename for attachment in raw.attachments],
             documents=documents,
         )
+        if outcome.error:  # section 30: counted for the Manager's summary
+            from app import ai_health
+
+            ai_health.record(store, outcome.error)
         flags.extend(outcome.flags)
         ai = outcome.result
         if ai is not None:

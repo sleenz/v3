@@ -417,6 +417,9 @@ def _manager_slot(
     counts = [str(len(found)) for _, found in sections[:5]]  # the template's 5 numbers
     text_sections = [(title, [task_line(t) for t in found]) for title, found in sections]
     text_sections += manager_extras(store, tasks_list, staff, config, today)
+    from app import ai_health
+
+    text_sections = ai_health.summary_section(store, today) + text_sections  # section 30
     label = f"{today:%a %d %b %Y}"
     payload = f"{VIEW_PAYLOAD}:{MANAGER}:{today.isoformat()}"
     ids = sorted({t.id for _, found in sections for t in found})
