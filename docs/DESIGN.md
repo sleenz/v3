@@ -936,7 +936,8 @@ assigns by PROMPT, so a second confirmation is not wanted. There is no `Acceptan
   - Without a task ID, it is also never read as an update when it has attachments, the
     sender has no open tasks, or the AI is off.
   - If the AI says `request` or `unknown`, or the rules find nothing, the email is logged as a
-    request exactly as before.
+    request exactly as before. **Changed by section 30:** an email that names an existing task
+    is never logged on its own; it gets a hint, and "NEW" in reply logs it.
   - Questions such as "When is G-0012 due?" are answered from the Sheet.
 - **Nothing is lost (D15).** A change from a new email waits for YES like any typed change.
   - The confirmation adds: "Reply NO if this is a new request instead: it is then logged as
@@ -1126,4 +1127,46 @@ Master, Staff and Config, always shown first and applied on YES.
 - **Record.** Every cell goes to AuditLog (`Prompt edit (Master|Staff|Config)`, old and new
   value). Master changes also go to ProgressLog and update `Last updated`, so `undo` works for
   them; Staff and Config changes are undone by another edit.
+
+## 30. An email about a task is never a new task (live report 1 Dec 2026)
+
+**What happened.** The Doer of G-0008 replied in the task's thread with a file and "I'm done,
+here's the file, and please ask Pak Dicki for review". Gemini was failing, so the rules read it.
+The first reply matched the thread in `_outbox`, was not understood, and was added to the Notes
+silently (no answer, the file ignored). The second reply did not match an `_outbox` thread, was
+not understood, and, as section 24 then allowed, was logged as a new task (G-0009).
+
+- **Which task.** In this order: the bot's own thread (`_outbox`); the request's own thread
+  (`GRC/Logged`); `[GRC] G-0008` in the subject; exactly one existing task ID in the subject or
+  the text (quoted mail left out). Every bot email's subject carries `[GRC] <ID>`, so a reply is
+  matched even when its thread was not recorded.
+- **Never a new task.** A Staff member's email that belongs to an existing task is handled as an
+  update: understood (AI, else rules) → the usual flow; not understood → a hint, and nothing
+  changes. It is never logged as a new request. Exceptions, which stay requests:
+  - forwarded mail and mail with a `PROMPT:` line that is not a reply in the task's thread;
+  - a new email from someone outside Staff (they cannot update tasks);
+  - a new email naming a task that the sender answers with **NEW** after the hint (D15).
+- **Not understood.** With a file and the task in Not Started / In Progress / Returned: "I read
+  this as: send it for review with the attached file", shown before → after with the reviewer
+  ("Kirim G-0008 untuk review ke Staff K – Status …"), saved on YES. Without a file: the text
+  (and file names) go to the task's Notes and the sender gets a hint with the commands for that
+  task. In the request's own thread the answer is a short "Added to G-0008's notes". An email
+  naming several tasks gets "send one message per task".
+- **Rules for plain words** (when Gemini fails): "review", "please review", "minta review",
+  "tolong review / cek / periksa", "for review" — or "I'm done", "done", "selesai", "beres",
+  "kelar" with a file — on a known task is the review command (after approval: "how and when
+  was it submitted?").
+- **No silent drops.** Every message ends as a logged task, a change waiting for YES, a reply,
+  a note plus a reply, the `GRC/Ignored` label (automatic mail, senders not allowed: D16), or a
+  `_failures` row. A reply the bot could not send leaves `_failures` row `reply:<message id>`.
+  Outsiders' replies in a request thread are noted without an automatic answer.
+- **Gemini failures are visible.** Each failed call (request reading, reply reading, sheet edit)
+  adds to `_failures` row `ai:<yyyy-mm-dd>` with the last error type. When there were any since
+  yesterday, the Manager's 10:15 email summary starts with "ALERT: Gemini (AI) is failing", the
+  count, the last error and what it usually means (NotConfigured = no key; 404 = Config `AI
+  model` wrong; 403 = key refused or location; 429 = quota; Timeout). IT checks it with
+  `scripts/smoke_gemini.py`. The WhatsApp summary template keeps its five numbers.
+- **WhatsApp.** A typed message naming an existing task is never opened as a request draft;
+  not understood, it gets "Maaf, saya belum paham" with examples. Forwarded messages are
+  requests.
 

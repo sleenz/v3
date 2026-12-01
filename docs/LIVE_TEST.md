@@ -194,3 +194,16 @@ You need the Manager (M) and two staff members (S1, S2).
 | T4 | From S2: `done G-…` with a file. | "only <S1> can do that". Nothing changes. |
 | T5 | From M: `assign G-… to <S2> and <S1>`, then `YES`. | Doer S2, Support S1. |
 | T6 | On the due date, at 14:00. | The due-today reminder reaches S1 and S2. |
+
+## A reply about a task is never a new task (DESIGN section 30)
+
+Use a test task you are the Doer of (G-x), with a bot email about it in your inbox.
+
+| # | Do this | Expected |
+|---|---------|----------|
+| V1 | Reply in G-x's assignment email thread with a file and "I'm done, here's the file, please review". | "Reply YES to confirm: Kirim G-x untuk review ke <reviewer> – Status … → In Review (file: …)". No new task. After **YES**: In Review, the reviewer gets the file. |
+| V2 | Write a **new** email (not a reply) with subject "[GRC] G-x – test" and only the text "hmm". | A hint "I couldn't tell what to change on G-x" with commands and "reply NEW". No new task; the text is in G-x's Notes. |
+| V3 | Reply **NEW** to that hint. | "Logged your email as a new request: G-…". |
+| V4 | Reply in G-x's assignment thread with "hmm, page 3". | The same hint, without "reply NEW". No new task. |
+| V5 | On the DEV sheet, set Config `AI model` to a name that does not exist, send V1 again, then run the 10:15 summary (`gcloud scheduler jobs run grc-reminders --location=asia-southeast2` after 10:15). | V1 still works by the rules. The Manager's summary starts with "ALERT: Gemini (AI) is failing" and the error. Put the setting back. |
+
