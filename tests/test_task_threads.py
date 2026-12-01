@@ -110,6 +110,23 @@ def test_the_task_id_in_the_subject_alone_is_enough():
     assert new_tasks(services) == []
 
 
+@pytest.mark.parametrize("gemini_works", [True, False])
+def test_a_new_email_reusing_the_task_subject_is_the_review(gemini_works):
+    """The live shape (screenshot, 1 Dec 2026): not a reply, no "Re:", a new Gmail thread, the
+    bot's subject copied word for word, the file attached."""
+    reading = {"task_id": None, "intent": "review", "progress": None, "note": None,
+               "requested_date": None, "reply_to_user": "", "confidence": 0.9}  # fmt: skip
+    ai = FakeAIProvider(reply=reading) if gemini_works else None
+    services, gmail, task, assignment = world(ai=ai)
+    send(gmail, services, "r1", DONE, thread_id="thread-r1", subject=assignment.subject,
+         attachments=[XLSX])  # fmt: skip
+    assert f"Kirim {task.id} untuk review ke Staff K" in last_reply(gmail)
+    assert new_tasks(services) == []
+    yes_subject = f"Re: {assignment.subject}"
+    send(gmail, services, "r1-yes", "YES", thread_id="thread-r1", subject=yes_subject)
+    assert now_task(services, task.id).status == "In Review" and new_tasks(services) == []
+
+
 def test_review_phrase_with_a_file_and_the_ai_off_uses_the_rules():
     services, gmail, task, _ = world(ai_on=False)
     send(gmail, services, "r1", "sudah selesai, tolong review ya", subject=f"{task.id} file",
