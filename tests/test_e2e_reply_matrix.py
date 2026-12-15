@@ -188,9 +188,10 @@ def test_a_number_in_reply_to_a_two_task_reminder_asks_which_task(mail):
     sent = mail.reply(P, reminder, "70%")
     mail.run("backup")
     assert answered(mail, sent).text == (
-        "Which task? Reply with its ID.\n"
-        "• G-0001 – Data request (due 03 Dec)\n"
-        "• G-0002 – Quarterly return (due 03 Dec)\n"
+        "Which task? Reply with its ID.\n\n"
+        "Staff P, your open tasks (2):\n"
+        "• G-0001 – Data request (due 03 Dec, In Progress)\n"
+        "• G-0002 – Quarterly return (due 03 Dec, In Progress)\n"
     )
     assert state(mail) == before
 

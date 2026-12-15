@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from tests.e2e_world import DAY, REQUESTER, K, P, accepted, at
-from tests.mail_e2e import Mail, Person, backend
+from tests.e2e_world import DAY, REQUESTER, K, P, accepted, at, set_cells
+from tests.mail_e2e import Mail, Person, Received, backend
 
 VP_FINANCE = Person("VP Finance and Risk", "vp.finance@bank.example", "VP Finance and Risk")
 VP_ICC = Person("VP ICC", "vp.icc@bank.example", "VP Internal Control")
@@ -439,3 +439,198 @@ def test_an_interns_prompt_forward_is_refused(mail):
     _forward_from(mail, intern, "PROMPT: assign this to Staff B")
     assert g_tasks(mail) == []
     assert mail.inbox(intern)[-1].text.startswith("Only GH GRC")
+
+
+# --- 7. Questions are never tasks (DESIGN section 32) --------------------------------------------
+
+INTERN = Person("Staff B", "staff.b@example.com")  # Role Intern in the fixtures
+UP_DOWN = pytest.mark.parametrize("gemini", ["up", "down"])
+
+
+def _two_tasks(mail: Mail, gemini: str) -> None:
+    """Staff P has G-0001 (Data request) and G-0002 (Q3 financial report), both open."""
+    accepted(mail)
+    set_cells(mail, "G-0002", {"Title": "Q3 financial report", "Status": "In Progress"})
+    at(mail, DAY, 14, 0)
+    if gemini == "down":
+        mail.ai.down()
+
+
+def _ask(mail: Mail, sender: Person, text: str, subject: str = "Question") -> Received:
+    before = g_tasks(mail)
+    question = mail.send(sender, subject, text)
+    mail.run("push")
+    assert g_tasks(mail) == before, "a question was logged as a task"
+    [answer] = mail.replies_to(question)
+    return answer
+
+
+@UP_DOWN
+@pytest.mark.parametrize("text", ["what is my task for today?", "tugas saya apa?",
+                                  "What do I have this week"])  # fmt: skip
+def test_what_are_my_tasks_lists_all_open_tasks(mail, gemini, text):
+    _two_tasks(mail, gemini)
+    if gemini == "up":
+        mail.ai.reads(intent="list")
+    answer = _ask(mail, P, text)
+    assert answer.text.startswith("Staff P, your open tasks (2):"), answer.text
+    assert "G-0001 – Data request" in answer.text
+    assert "G-0002 – Q3 financial report" in answer.text
+
+
+def test_open_tasks_are_sorted_with_overdue_and_due_today_marked_first(mail):
+    _two_tasks(mail, "down")
+    set_cells(mail, "G-0001", {"Due date": "2026-12-09"})
+    set_cells(mail, "G-0002", {"Due date": "2026-12-01"})
+    answer = _ask(mail, P, "tugas saya apa?")
+    lines = answer.text.splitlines()
+    assert lines[1].startswith("• DUE TODAY – G-0002 – Q3 financial report (due 01 Dec")
+    assert lines[2].startswith("• G-0001 – Data request (due 09 Dec")
+    set_cells(mail, "G-0002", {"Due date": "2026-11-30"})
+    answer = _ask(mail, P, "what is my task?")
+    assert answer.text.splitlines()[1].startswith("• OVERDUE – G-0002")
+
+
+def test_hari_ini_shows_due_today_and_adds_the_other_open_tasks(mail):
+    _two_tasks(mail, "down")
+    set_cells(mail, "G-0001", {"Due date": "2026-12-01"})
+    set_cells(mail, "G-0002", {"Due date": "2026-12-09"})
+    answer = _ask(mail, P, "tugas hari ini")
+    head, other = answer.text.split("\n\nOther open tasks:\n")
+    assert head.startswith("Due today or overdue") and "G-0001" in head and "G-0002" not in head
+    assert other.startswith("• G-0002 – Q3 financial report")
+
+
+@UP_DOWN
+def test_a_question_about_one_task_by_title_gets_its_status(mail, gemini):
+    _two_tasks(mail, gemini)
+    if gemini == "up":
+        mail.ai.reads(intent="question", task_id="G-0002")
+    answer = _ask(mail, P, "how's the Q3 report?")
+    assert answer.text.startswith("G-0002 – Q3 financial report:"), answer.text
+    assert "status In Progress" in answer.text
+
+
+@UP_DOWN
+def test_a_question_whose_task_is_unclear_asks_which_task(mail, gemini):
+    _two_tasks(mail, gemini)
+    answer = _ask(mail, P, "how's the report going?")
+    assert answer.text.startswith("Which task? Reply with its ID.\n\nStaff P, your open tasks")
+    assert "G-0001" in answer.text and "G-0002" in answer.text
+
+
+@UP_DOWN
+def test_an_unclear_question_from_staff_gets_the_help_text_and_their_tasks(mail, gemini):
+    _two_tasks(mail, gemini)
+    answer = _ask(mail, P, "what time is the meeting?")
+    assert answer.text.startswith("To update a task, reply with the first line:")  # help
+    assert "Staff P, your open tasks (2):" in answer.text
+
+
+@UP_DOWN
+def test_an_interns_question_is_answered_not_refused(mail, gemini):
+    _two_tasks(mail, gemini)
+    set_cells(mail, "G-0002", {"Doer": "Staff B"})
+    answer = _ask(mail, INTERN, "tugas saya apa?")
+    assert not answer.text.startswith("Only "), answer.text
+    assert answer.text.startswith("Staff B, your open tasks (1):")
+    assert "G-0002 – Q3 financial report" in answer.text
+
+
+def test_an_interns_request_is_still_refused(mail):
+    _two_tasks(mail, "up")
+    before = g_tasks(mail)
+    request = mail.send(INTERN, "Data", "Mohon kirim data posisi Desember.")
+    mail.run("push")
+    assert g_tasks(mail) == before
+    assert mail.replies_to(request)[-1].text.startswith("Only GH GRC")
+
+
+# --- 8. An allowed sender's question is not logged at once (section 32) --------------------------
+
+
+@UP_DOWN
+def test_the_managers_unclear_question_asks_whether_it_is_a_new_request(mail, gemini):
+    _two_tasks(mail, gemini)
+    before = g_tasks(mail)
+    question = mail.send(K, "Rapat", "Kapan rapat komite berikutnya?")
+    mail.run("push")
+    assert g_tasks(mail) == before
+    [offer] = mail.replies_to(question)
+    assert offer.text.strip() == "Is this a new request? Reply NEW to log it."
+    new = mail.reply(K, offer, "NEW")
+    mail.run("push")
+    assert len(g_tasks(mail)) == len(before) + 1
+    assert mail.replies_to(new)[-1].text.startswith("Logged your email as a new request: G-")
+
+
+def test_the_managers_question_about_his_tasks_is_answered(mail):
+    _two_tasks(mail, "down")
+    set_cells(mail, "G-0002", {"Doer": "Staff K"})
+    answer = _ask(mail, K, "tugas saya apa?")
+    assert answer.text.startswith("Staff K, your open tasks (1):")
+
+
+def test_the_managers_plain_request_is_still_logged_at_once(mail):
+    _two_tasks(mail, "down")
+    before = g_tasks(mail)
+    mail.send(K, "Permintaan data", "Mohon siapkan data posisi Desember.")
+    mail.run("push")
+    assert len(g_tasks(mail)) == len(before) + 1
+
+
+@UP_DOWN
+def test_a_vps_question_asks_whether_it_is_a_new_request_and_new_logs_it(mail, gemini):
+    _two_tasks(mail, gemini)
+    before = g_tasks(mail)
+    question = mail.send(VP_FINANCE, "Laporan Q3", "Apa status laporan Q3?")
+    mail.run("push")
+    assert g_tasks(mail) == before
+    [offer] = mail.replies_to(question)
+    assert offer.text.strip() == "Is this a new request? Reply NEW to log it."
+    no = mail.reply(VP_FINANCE, offer, "no")
+    mail.run("push")
+    assert g_tasks(mail) == before
+    assert mail.replies_to(no)[-1].text.strip() == "OK, nothing was logged."
+    question = mail.send(VP_FINANCE, "Laporan Q3", "Kapan laporan Q3 dikirim?")
+    mail.run("push")
+    [offer] = mail.replies_to(question)
+    mail.reply(VP_FINANCE, offer, "NEW")
+    mail.run("push")
+    assert len(g_tasks(mail)) == len(before) + 1
+
+
+def test_a_vps_plain_request_is_still_logged_at_once(mail):
+    _two_tasks(mail, "up")
+    before = g_tasks(mail)
+    mail.send(VP_ICC, "Data request", "Please send the December position data.")
+    mail.run("push")
+    assert len(g_tasks(mail)) == len(before) + 1
+
+
+# --- 9. Gemini down: a task title without an ID is never a request (section 32) ------------------
+
+
+def test_gemini_down_a_title_without_an_id_asks_which_task(mail):
+    _two_tasks(mail, "down")
+    answer = _ask(mail, P, "Q3 financial report udah 70%, tinggal formatting")
+    assert answer.text.startswith("Which task? Reply with its ID.\n\nStaff P, your open tasks")
+    assert "reply NEW" not in answer.text  # Staff P may not send requests
+    assert mail.task("G-0002").progress_value is None  # unchanged
+
+
+def test_gemini_down_a_title_without_an_id_offers_new_to_an_allowed_sender(open_mail):
+    mail = open_mail  # everyone @example.com may send requests
+    _two_tasks(mail, "down")
+    before = g_tasks(mail)
+    sent = mail.send(P, "Q4", "Please prepare the Q3 financial report format for Q4 as well")
+    mail.run("push")
+    assert g_tasks(mail) == before
+    [answer] = mail.replies_to(sent)
+    assert answer.text.startswith("Which task? Reply with its ID.")
+    assert answer.text.strip().endswith(
+        "If this email is a new request, reply NEW and it is logged as one."
+    )
+    mail.reply(P, answer, "NEW")
+    mail.run("push")
+    assert len(g_tasks(mail)) == len(before) + 1

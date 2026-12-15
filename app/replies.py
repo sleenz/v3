@@ -230,6 +230,62 @@ _DONE_WORDS = re.compile(
 )
 
 
+_QUESTION_START = re.compile(
+    r"^\W*(?:what|how|when|apa|kapan|gimana|berapa|status|tugas)\b", re.IGNORECASE
+)
+_MY_TASKS = re.compile(
+    r"\b(?:my tasks?|tasks?|tugas(?:ku| saya| aku)?|kerjaan(?:ku| saya)?|pekerjaan|to-?dos?|"
+    r"what do i have|what have i got)\b",
+    re.IGNORECASE,
+)
+_TASK_WORDS = re.compile(
+    r"\b(?:deadline|due|review|progress|status|report|laporan|submit|submitted|file)\b", re.I
+)
+_STOP = frozenset({"the", "a", "an", "of", "for", "and", "to", "in", "on", "with", "data",
+                   "dan", "untuk", "ke", "di", "yang"})  # fmt: skip
+
+
+def first_line(text: str) -> str:
+    return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
+
+
+def looks_question(text: str) -> bool:
+    """A question by the rules: the first line ends with "?" or starts with what / how / when /
+    apa / kapan / gimana / berapa / status / tugas (follow-up: questions are never tasks)."""
+    line = first_line(text)
+    return bool(line) and (line.endswith("?") or bool(_QUESTION_START.match(line)))
+
+
+def asks_my_tasks(text: str) -> bool:
+    """ "what is my task for today", "tugas saya apa", "what do I have this week"."""
+    return bool(_MY_TASKS.search(first_line(text)))
+
+
+def names_a_task(text: str) -> bool:
+    """Mentions something about one task (deadline, review, report ...) without naming it."""
+    return bool(_TASK_WORDS.search(first_line(text)))
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 1} - _STOP
+
+
+def title_matches(text: str, tasks: list[Task]) -> list[Task]:
+    """The person's tasks whose title the text names, without Gemini: the most title words in
+    the text, at least two (or the whole title when it has one word)."""
+    said = _words(text)
+    scored = []
+    for task in tasks:
+        title = _words(task.title)
+        hits = len(title & said)
+        if title and (hits >= 2 or hits == len(title)):
+            scored.append((hits, task))
+    if not scored:
+        return []
+    best = max(hits for hits, _ in scored)
+    return [task for hits, task in scored if hits == best]
+
+
 def _by_phrase(
     text: str, known: str | None, tasks: dict[str, Task], has_files: bool
 ) -> Understanding | None:
@@ -261,6 +317,8 @@ def _by_rules(
     command = parse_command(text, has_context=context is not None)
     if command is None and _HALF.match(plain) and context:
         command = Command("progress", None, "50")
+    if command is None and known and looks_question(text):  # "how's the review going?"
+        return Understanding("question", task_id=known)
     if command is None:
         return _by_phrase(text, known, tasks, has_files) or Understanding("nothing", task_id=known)
     if command.name in ("mine", "today", "week", "all", "recurring", "files", "pause", "resume",

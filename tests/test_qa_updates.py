@@ -485,12 +485,20 @@ def test_a_prompt_line_is_a_request(body, subject):
     assert len(requests(ctx)) == 1
 
 
-def test_attachments_without_a_task_id_are_a_request_and_skip_the_ai():
+def test_attachments_without_a_task_id_skip_the_ai_and_a_named_title_asks_which_task():
+    """Section 32: with files and no task ID the AI is not asked; an email naming one of the
+    sender's task titles is never a request on its own: "Which task?", and NEW logs it."""
     ai = FakeAIProvider(reply=reading(intent="progress", progress=70, task_id="G-0001"))
     ctx = context(ai, ai_on=True)
     add(ctx, "ATMR report")
     email(ctx, "m-1", "The ATMR report is at 70%, file attached", attachments=[PDF])
-    assert len(requests(ctx)) == 1 and ai.reply_calls == []
+    assert requests(ctx) == [] and ai.reply_calls == []
+    assert last_reply(ctx).startswith("Which task? Reply with its ID.")
+    assert "reply NEW" in last_reply(ctx)
+    answer(ctx, "m-2", "NEW")
+    assert [t.source_id for t in requests(ctx)] == ["m-1"]
+    email(ctx, "m-3", "Please prepare the Q4 liquidity pack", attachments=[PDF])
+    assert len(requests(ctx)) == 2  # no title named: a request, as before
 
 
 @pytest.mark.parametrize("intent", ["request", "unknown"])
@@ -517,12 +525,16 @@ def test_a_new_email_naming_an_old_task_gets_a_hint_and_new_logs_it(intent):
     ],
     ids=["low-confidence", "error", "invalid-json", "unknown-task"],
 )  # fmt: skip
-def test_without_a_task_id_an_unsure_or_failing_ai_leaves_a_request(ai):
+def test_without_a_task_id_an_unsure_or_failing_ai_asks_which_task(ai):
+    """Section 32: the title names the task but nothing read it surely: "Which task?", no
+    change and no request; NEW still logs it."""
     ctx = context(ai, ai_on=True)
     first = add(ctx, "ATMR report")
     add(ctx, "Stress test")
     email(ctx, "m-1", "The ATMR report is half done, waiting for finance")
-    assert len(requests(ctx)) == 1 and task(ctx, first).progress_value == 0.4
+    assert requests(ctx) == [] and task(ctx, first).progress_value == 0.4
+    assert last_reply(ctx).startswith("Which task? Reply with its ID.")
+    assert f"{first} – ATMR report" in last_reply(ctx)
 
 
 def test_with_a_task_id_a_failing_ai_and_no_rule_get_a_hint_not_a_request():
