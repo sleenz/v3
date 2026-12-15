@@ -980,6 +980,10 @@ def _understood_email(
         config.mask_emails_for_ai, today, has_files=bool(_real_files(message)),
         thread_kind=thread_kind,
     )  # fmt: skip
+    if understood.ai_error:  # C5: counted for the Manager's 10:15 summary
+        from app import ai_health
+
+        ai_health.record(store, understood.ai_error)
     kind, command = understood.kind, understood.command
     if kind in ("nothing", "request"):
         return False

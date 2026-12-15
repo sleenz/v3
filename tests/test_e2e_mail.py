@@ -221,3 +221,41 @@ def test_a_noted_reply_keeps_the_words_not_the_signature(mail):
     line = mail.task("G-0001").notes.splitlines()[-1]
     assert line.endswith("Hmm, the figures on page 3 look different from last month.")
     assert "5550" not in line and P.title not in line
+
+
+def _morning_summary(mail: Mail) -> Received:
+    mail.at(datetime(2026, 12, 2, 10, 15))  # Wednesday, the Manager's summary slot
+    assert mail.http.post("/jobs/reminders").status_code == 200
+    mail._deliver_outgoing()
+    return mail.last(K, "summary")
+
+
+@pytest.mark.parametrize(
+    ("failure", "shown"),
+    [(TimeoutError(), "Timeout"), (None, "EmptyAnswer")],
+    ids=["timeout", "empty"],
+)
+def test_gemini_failures_head_the_managers_summary(mail, failure, shown):
+    """C5: on 1 Dec nobody was told that Gemini was failing."""
+    ask = assigned(mail)
+    if failure is not None:
+        mail.ai.down(failure)
+    else:  # Gemini answers, but with nothing
+        mail.ai.result, mail.ai.reply = None, None
+    mail.at(datetime(2026, 12, 1, 15, 9))
+    mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
+    mail.send(K, "Permintaan data baru", "Mohon kirim data posisi Desember.")
+    mail.run("backup")
+    summary = _morning_summary(mail)
+    first = summary.text.split("\n\n")[1]
+    assert first.startswith("ALERT: Gemini (AI) is failing")
+    assert "failed since yesterday; last error: " in summary.text and shown in summary.text
+
+
+def test_no_gemini_alert_when_it_works(mail):
+    ask = assigned(mail)
+    mail.at(datetime(2026, 12, 1, 15, 9))
+    mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
+    mail.run("backup")
+    assert "ALERT: Gemini" not in _morning_summary(mail).text
+    assert not [r for r in mail.failures() if r["Key"].startswith("ai:")]

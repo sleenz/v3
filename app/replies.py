@@ -43,6 +43,7 @@ class Understanding:
     step: str = ""  # for kind "ask": the question to start (blocked_reason, extension_date, …)
     ai_text: str = ""
     guessed: bool = False  # the task is only the person's one open task (nothing named it)
+    ai_error: str = ""  # the AI failed on this message (C5 alert)
 
 
 @dataclass
@@ -192,6 +193,10 @@ def understand(
         named_task = known
         understood = _by_rules(text, known, single, tasks, has_files)
     understood.guessed = named_task is None and understood.task_id is not None
+    if ai_on and text.strip() and not exact and reading is None:  # the reader ran and failed
+        from app import ai_health
+
+        understood.ai_error = ai_health.last_error()
     return understood
 
 

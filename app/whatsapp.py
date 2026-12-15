@@ -810,6 +810,10 @@ def _handle_reply(
         text, person, mine, linked, ctx.services.ai, config.ai_provider != "Off",
         config.mask_emails_for_ai, now.date(), has_files=bool(message.media),
     )  # fmt: skip
+    if understood.ai_error:  # C5: counted for the Manager's 10:15 summary
+        from app import ai_health
+
+        ai_health.record(ctx.services.store, understood.ai_error)
     command = understood.command
     if understood.kind == "pick" and command is not None and command.name == "assign":
         implicit = _context_task(ctx, message, implicit=True)  # "assign that to Cia" (A1)
