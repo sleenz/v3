@@ -584,7 +584,8 @@ ConversationStep = Literal["blocked_reason", "extension_date", "done_proof", "re
 
 
 class Conversation(_SheetRow):
-    """One `_conversations` row: a question the bot asked and waits 30 minutes for."""
+    """One `_conversations` row: a question the bot asked and waits for (Config `Confirm window
+    (minutes)`; blank: until Workday end on the next working day)."""
 
     person: str = Field(alias="Person")
     channel: Channel = Field(alias="Channel")
@@ -677,6 +678,8 @@ class AppConfig(_SheetRow):
     # Reminder schedule (DESIGN section 22): editable in the sheet, no deploy needed.
     workday_start: time = Field(default=time(10, 0), alias="Workday start")
     workday_end: time = Field(default=time(19, 0), alias="Workday end")
+    # How long a "Reply YES to confirm" waits. Blank: until Workday end on the next working day.
+    confirm_window_minutes: int | None = Field(default=None, alias="Confirm window (minutes)")
     reminder_time_morning: time = Field(default=time(10, 0), alias="Reminder time morning")
     reminder_time_manager: time = Field(default=time(10, 15), alias="Reminder time manager")
     reminder_time_due_today: time = Field(default=time(14, 0), alias="Reminder time due today")
@@ -736,6 +739,12 @@ class AppConfig(_SheetRow):
         if isinstance(value, str):
             return [int(float(part)) for part in re.split(r"[;,\s]+", value) if part.strip()]
         return value
+
+    @field_validator("confirm_window_minutes", mode="before")
+    @classmethod
+    def _window(cls, value: object) -> object:
+        value = _blank_to_none(value)
+        return int(float(value)) if isinstance(value, str | float) else value
 
     @field_validator("allowed_senders", mode="before")
     @classmethod

@@ -707,10 +707,23 @@ def _propose_by_email(
     from app import replies
 
     files = _real_files(message)
+    email_id = message.id if files else ""
+    now = clock.now()
+    if command.name == "review" and not files and command.task_id:
+        # "reply review G-xxxx to send the same file again" after the question expired
+        earlier = replies.expired_review(store, person.name, command.task_id, now)
+        if earlier is not None:
+            try:
+                files = _real_files(gmail.get_message(earlier.email_id))
+                email_id = earlier.email_id if files else ""
+            except GmailAuthError:
+                raise
+            except Exception as error:
+                logger.error("expired_file_missing", extra={"error_type": type(error).__name__})
     intake = intake and store.config().sender_allowed(message.sender_email)  # D16
     task = next((t for t in store.tasks() if t.id == command.task_id), None)
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
-                              email_id=message.id if files else "", intake=intake,
+                              email_id=email_id, intake=intake,
                               thread_id=message.thread_id)  # fmt: skip
     reviewer = ""
     if command.name == "review" and task is not None:
@@ -724,7 +737,8 @@ def _propose_by_email(
     if accepts_first(command, task, person.name):  # C11: the YES also accepts the task
         assert task is not None
         summary += f"\nYour YES also accepts {task.id} (Status {task.status} → In Progress)."
-    if replies.propose(store, person.name, "Email", pending, clock.now()):
+    if replies.propose(store, person.name, "Email", pending, now):
+        until = replies.confirm_expiry(now, store.config())
         cancel = (
             "Reply NO if this is a new request instead: it is then logged as one."
             if intake
@@ -733,7 +747,7 @@ def _propose_by_email(
         summary = summary.replace("\n", "\n  ")
         note = f"{extra}\n\n" if extra else ""
         text = (f"Reply YES to confirm (nothing has changed yet):\n  {summary}\n\n"
-                f"{note}{cancel} This waits 30 minutes.")  # fmt: skip
+                f"{note}{cancel} This waits until {until:%a %d %b %H:%M}.")  # fmt: skip
     else:
         text = "I can't hold this for your confirmation (the sheet has no _conversations tab "
         text += "yet). Nothing changed; ask the manager to run installServiceTabs()."
@@ -882,8 +896,10 @@ def _email_confirmation(
 def _late_answer(
     gmail: GmailClient, services: Services, message: GmailMessage, person: Any, first: str
 ) -> bool:
-    """YES / NO after the 30 minutes (QA-B2): say so instead of filing it in Notes. A late NO
-    to a new email read as an update still logs that email as a request (D15)."""
+    """YES / NO to a question that expired (QA-B2): always the same clear answer, for a day after
+    it expired (the question is kept, so a second late YES gets it too). A review keeps its file:
+    "review G-xxxx" sends the same file again. A late NO to a new email read as an update still
+    logs that email as a request (D15)."""
     from app import replies
 
     store = services.store
@@ -891,19 +907,20 @@ def _late_answer(
     if old is None or not (replies.is_yes(first) or replies.is_no(first)):
         return False
     pending = replies.Pending.load(old.value)
+    task = pending.task_id or "it"
     if replies.is_no(first) and pending.intake:
         result = _log_request(gmail, services, gmail.get_message(pending.message_id))
         text = f"Nothing changed on {pending.task_id}. "
         text += (f"Logged your email as a new request: {result.task_id}." if result
                  else request_refusal(store.config()))  # fmt: skip
+        replies.drop_confirm(store, person.name, message.thread_id)
     else:
-        text = (
-            f"That question expired after {replies.CONFIRM_MINUTES} minutes, so nothing "
-            f"changed on {pending.task_id}. Send the update again if you still want it."
-        )
+        text = (f"That question expired ({old.expires_at:%a %d %b %H:%M}), so nothing changed on "
+                f"{task}. Send it again if you still want it.")  # fmt: skip
+        if pending.name == "review" and pending.email_id and pending.task_id:
+            text += f" Reply review {pending.task_id} to send the same file again."
         if pending.intake:
             _modify(gmail, pending.message_id, [], [INBOX])
-    replies.drop_confirm(store, person.name, message.thread_id)
     _thread_reply(gmail, store, message, text, person.name, pending.task_id or "", "command")
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
     logger.info("email_confirm_late", extra={"kind": pending.name})

@@ -902,7 +902,7 @@ def _confirm_answer(
         return "confirm_duplicate"
     convo = replies.pending_confirm(store, person.name, "WhatsApp", now)
     if convo is None:
-        _reply(ctx, person.wa_id, "Tidak ada perubahan yang menunggu (sudah lewat 30 menit?).")
+        _reply(ctx, person.wa_id, "Tidak ada perubahan yang menunggu (sudah kedaluwarsa?).")
         return "confirm_none"
     replies.drop_confirm(store, person.name)
     pending = replies.Pending.load(convo.value)

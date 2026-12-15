@@ -6,7 +6,8 @@ a question, a list or help request, a new request (WhatsApp intake), or nothing:
   else a task ID in the text, else the AI's `task_id`, else the person's only open task;
 - the AI (`app/extract/reply.py`) reads intent, progress, note and date; when it is off, fails,
   returns invalid JSON or is under 0.6 confident, the section 19 parser decides;
-- a change is proposed, never applied: it waits in `_conversations` (step `confirm`, 30 minutes)
+- a change is proposed, never applied: it waits in `_conversations` (step `confirm`, until
+  Config `Confirm window (minutes)`, blank = Workday end on the next working day)
   until the person answers Ya / YES. Questions are answered from the Sheet at once.
 """
 
@@ -23,11 +24,24 @@ from app.extract.ai import AIProvider
 from app.extract.clean import mask_text
 from app.extract.reply import ReplyReading, TaskLine, read_reply
 from app.lifecycle import CHANGES, task_status
-from app.models import CONVERSATIONS, Channel, Conversation, StaffMember, Task
+from app.models import CONVERSATIONS, AppConfig, Channel, Conversation, StaffMember, Task
 from app.sheets import SchemaError, SheetStore
 
 Kind = Literal["change", "ask", "pick", "question", "list", "help", "request", "nothing", "now"]
-CONFIRM_MINUTES = 30
+KEEP_EXPIRED = timedelta(days=1)  # an expired question is kept this long for a clear late answer
+
+
+def confirm_expiry(now: datetime, config: AppConfig) -> datetime:
+    """When a question asked now expires: Config `Confirm window (minutes)`, or, blank, at
+    Workday end (19:00) on the next working day (holidays skipped)."""
+    if config.confirm_window_minutes:
+        return now + timedelta(minutes=config.confirm_window_minutes)
+    from app.reminders import next_workday
+
+    day = next_workday(now.date(), config.holidays)
+    return datetime.combine(day, config.workday_end, tzinfo=now.tzinfo)
+
+
 YES_WORDS = frozenset({"ya", "yes", "y", "ok", "oke", "iya", "betul", "benar", "confirm", "setuju"})
 NO_WORDS = frozenset({"batal", "no", "tidak", "cancel", "gak", "nggak", "jangan"})
 _HALF = re.compile(r"^(?:udah\s+|sudah\s+)?(?:setengah(?:\s+jalan)?|half(?:\s*way)?)$", re.I)
@@ -383,7 +397,11 @@ def propose(
         from app import submission
 
         pending.value = submission.freeze(pending.value, now)
-    rows = [r for r in _rows(store) if r.expires_at > now and not _replaced(r, person, pending)]
+    # Expired questions stay a day, everyone's, so a late YES gets "expired" (not "nothing waits").
+    keep_after = now - KEEP_EXPIRED
+    rows = [
+        r for r in _rows(store) if r.expires_at > keep_after and not _replaced(r, person, pending)
+    ]
     rows.append(
         Conversation(
             person=person,
@@ -392,7 +410,7 @@ def propose(
             task_id=pending.task_id or "-",
             value=pending.dump(),
             started_at=now,
-            expires_at=now + timedelta(minutes=CONFIRM_MINUTES),
+            expires_at=confirm_expiry(now, store.config()),
         )
     )
     try:
@@ -461,6 +479,18 @@ def expired_confirm(
         ),
         None,
     )
+
+
+def expired_review(store: SheetStore, person: str, task_id: str, now: datetime) -> Pending | None:
+    """The person's review of `task_id` that expired in the last day with a file attached: its
+    file is sent again with a new `review G-xxxx` (follow-up 3)."""
+    for row in _rows(store):
+        if not (_mine(row, person, "Email", None) and now - KEEP_EXPIRED < row.expires_at <= now):
+            continue
+        pending = Pending.load(row.value)
+        if pending.name == "review" and pending.task_id == task_id and pending.email_id:
+            return pending
+    return None
 
 
 def open_confirms(

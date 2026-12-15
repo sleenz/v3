@@ -168,3 +168,92 @@ def test_unclear_text_from_an_alias_gets_the_hint_not_silence(mail):
     note = mail.reply(ALIAS, ask, "Hmm, the figures on page 3 look different from last month.")
     mail.run("backup")
     assert "I couldn't tell what to change on G-0001" in mail.replies_to(note)[-1].text
+
+
+# --- 3. The YES window -------------------------------------------------------------------------
+
+LATE = "That question expired (Wed 02 Dec 19:00), so nothing changed on G-0001. Send it again if "
+
+
+def _preview(mail: Mail, text: str = "G-0001 60", files=()):
+    ask = accepted(mail)
+    at(mail, DAY, 14, 0)
+    sent = mail.reply(P, ask, text, files=files)
+    mail.run("backup")
+    return mail.replies_to(sent)[-1]
+
+
+def test_a_configured_window_in_minutes(monkeypatch):
+    data = backend()
+    config(data, "Confirm window (minutes)", "45")
+    mail = Mail(monkeypatch, data)
+    try:
+        preview = _preview(mail)
+        assert "This waits until Tue 01 Dec 14:45." in preview.text
+        mail.later(46)
+        late = mail.reply(P, preview, "YES")
+        mail.run("backup")
+        assert mail.replies_to(late)[-1].text.startswith("That question expired (Tue 01 Dec 14:45)")
+    finally:
+        mail.close()
+
+
+def test_the_default_window_skips_the_weekend(mail):
+    from datetime import date
+
+    accepted(mail)
+    at(mail, date(2026, 12, 4), 16, 0)  # Friday
+    ask = mail.last(P, "reply YES or NO")
+    sent = mail.reply(P, ask, "G-0001 60")
+    mail.run("backup")
+    assert "This waits until Mon 07 Dec 19:00." in mail.replies_to(sent)[-1].text
+
+
+def test_a_late_yes_gets_the_same_answer_every_time(mail):
+    from datetime import date
+
+    preview = _preview(mail)
+    answers = []
+    for minute in (5, 40):
+        at(mail, date(2026, 12, 2), 19, minute)
+        late = mail.reply(P, preview, "YES")
+        mail.run("backup")
+        answers.append(mail.replies_to(late)[-1].text)
+    assert answers[0] == answers[1] and answers[0].startswith(LATE)
+
+
+def test_someone_elses_new_question_does_not_change_the_late_answer(mail):
+    from datetime import date
+
+    preview = _preview(mail)
+    at(mail, date(2026, 12, 2), 19, 5)
+    other = mail.send(K, "Update", "G-0002 10")  # the Manager gets a preview meanwhile
+    mail.run("backup")
+    assert "Reply YES" in mail.replies_to(other)[-1].text
+    late = mail.reply(P, preview, "YES")
+    mail.run("backup")
+    assert mail.replies_to(late)[-1].text.startswith(LATE)
+
+
+def test_an_expired_review_keeps_its_file_and_review_sends_it_again(mail):
+    from datetime import date
+
+    from tests.e2e_world import J
+    from tests.mail_e2e import xlsx
+
+    preview = _preview(mail, "review G-0001", files=[xlsx("Data.xlsx")])
+    at(mail, date(2026, 12, 2), 19, 5)
+    late = mail.reply(P, preview, "YES")
+    mail.run("backup")
+    text = mail.replies_to(late)[-1].text
+    assert text.startswith(LATE) and "Reply review G-0001 to send the same file again." in text
+    at(mail, date(2026, 12, 3), 10, 0)  # next morning, in working hours, within the kept day
+    again = mail.reply(P, mail.replies_to(late)[-1], "review G-0001")  # no file attached
+    mail.run("backup")
+    redo = mail.replies_to(again)[-1]
+    assert "(file: Data.xlsx)" in redo.text
+    mail.later(2)
+    mail.reply(P, redo, "YES")
+    mail.run("backup")
+    assert mail.task("G-0001").status == "In Review"
+    assert mail.last(J, "review requested").file_names == ["Data.xlsx"]
