@@ -701,6 +701,7 @@ def _propose_by_email(
     from app import replies
 
     files = _real_files(message)
+    intake = intake and store.config().sender_allowed(message.sender_email)  # D16
     task = next((t for t in store.tasks() if t.id == command.task_id), None)
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
                               email_id=message.id if files else "", intake=intake,
@@ -809,7 +810,8 @@ def _email_confirmation(
     if pending.name == NEW_REQUEST_PENDING:  # "reply NEW and it is logged as one" (C3)
         if NEW_REQUEST.match(first):
             result = _log_request(gmail, services, gmail.get_message(pending.message_id))
-            answer = f"Logged your email as a new request: {result.task_id}."
+            answer = (f"Logged your email as a new request: {result.task_id}." if result
+                      else request_refusal(store.config()))  # fmt: skip
         elif replies.is_no(first):
             answer = "OK, nothing was logged."
         else:
@@ -827,9 +829,13 @@ def _email_confirmation(
     if replies.is_no(first) and pending.intake:
         original = gmail.get_message(pending.message_id)
         result = _log_request(gmail, services, original)
-        _thread_reply(gmail, store, message, f"Nothing changed on {pending.task_id}. Logged "
-                      f"your email as a new request: {result.task_id}.", person.name,
-                      result.task_id or "", "command")  # fmt: skip
+        text = f"Nothing changed on {pending.task_id}. " + (
+            f"Logged your email as a new request: {result.task_id}."
+            if result
+            else request_refusal(store.config())
+        )
+        _thread_reply(gmail, store, message, text, person.name,
+                      (result.task_id if result else "") or "", "command")  # fmt: skip
     elif replies.is_no(first):
         _thread_reply(gmail, store, message, "Cancelled. Nothing changed.", person.name,
                       pending.task_id or "", "command")  # fmt: skip
@@ -881,8 +887,9 @@ def _late_answer(
     pending = replies.Pending.load(old.value)
     if replies.is_no(first) and pending.intake:
         result = _log_request(gmail, services, gmail.get_message(pending.message_id))
-        text = f"Nothing changed on {pending.task_id}. Logged your email as a new request: "
-        text += f"{result.task_id}."
+        text = f"Nothing changed on {pending.task_id}. "
+        text += (f"Logged your email as a new request: {result.task_id}." if result
+                 else request_refusal(store.config()))  # fmt: skip
     else:
         text = (
             f"That question expired after {replies.CONFIRM_MINUTES} minutes, so nothing "
@@ -1155,7 +1162,9 @@ def _task_message(
     _note_task(services, message, task)
     text = task_hint(task.id)
     offer = replies.Pending(NEW_REQUEST_PENDING, None, "", message.id, thread_id=message.thread_id)
-    if not tagged and replies.propose(store, person.name, "Email", offer, clock.now()):
+    may_request = store.config().sender_allowed(message.sender_email)  # D16
+    if not tagged and may_request and replies.propose(store, person.name, "Email", offer,
+                                                      clock.now()):  # fmt: skip
         text += "\n\nIf this email is a new request, reply NEW and it is logged as one."
     _thread_reply(gmail, store, message, text, person.name, task.id, "reply")
     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD] if not tagged else [UNREAD, INBOX])
@@ -1226,7 +1235,11 @@ def _raw_request(message: GmailMessage) -> RawRequest:
 
 def _log_request(gmail: GmailClient, services: Services, message: GmailMessage) -> Any:
     """Log an email as a request after the person said it is not an update (section 24):
-    the row first, then the acknowledgement and the label (D15)."""
+    the row first, then the acknowledgement and the label (D15). None: the sender may not send
+    new requests (D16); nothing is logged."""
+    if not services.store.config().sender_allowed(message.sender_email):
+        _modify(gmail, message.id, [], [UNREAD, INBOX])
+        return None
     result = process_request(_raw_request(message), services)
     try:
         gmail.reply(message, acknowledgement_email(result, message),
@@ -1240,15 +1253,35 @@ def _log_request(gmail: GmailClient, services: Services, message: GmailMessage) 
     return result
 
 
-def _ignore_reason(message: GmailMessage, bot: str, config: AppConfig) -> str:
-    """Why a message becomes GRC/Ignored (a fixed code, never an address), or "" to process it."""
+def _ignore_reason(
+    message: GmailMessage, bot: str, config: AppConfig, staff: frozenset[str] = frozenset()
+) -> str:
+    """Why a message becomes GRC/Ignored (a fixed code, never an address), or "" to process it.
+    Staff are never ignored: their replies, commands and updates always count; whether they may
+    send a new request is decided later (`request_refusal`)."""
     if message.automatic:
         return "automatic"
     if message.sender_email == bot:
         return "sent_by_bot_mailbox"
+    if message.sender_email in staff:
+        return ""
     if not config.sender_allowed(message.sender_email):
         return "sender_not_allowed"
     return ""
+
+
+def staff_addresses(store: Any) -> frozenset[str]:
+    """Every address that belongs to someone in Staff."""
+    return frozenset(p.email.strip().lower() for p in store.staff() if p.email.strip())
+
+
+def request_refusal(config: AppConfig) -> str:
+    """The answer to a Staff member who is not an allowed sender and sent a new request."""
+    return (
+        f"Only {config.request_senders} may send new requests to the GRC tracker, so this email "
+        "was not logged. Ask one of them to forward it to this mailbox. If it is about an existing "
+        "task, reply in that task's email or put its ID (e.g. G-0012) in the subject."
+    )
 
 
 def _email_command(
@@ -1384,6 +1417,7 @@ def process_inbox(
         # D16: an empty list allows nobody, so every message is ignored. Say so plainly.
         logger.warning("no_allowed_senders")
     bot = gmail.address()
+    staff = staff_addresses(services.store)
     run = InboxRun()
     for message_id in gmail.unread_inbox(limit):
         if monotonic() - started > budget_seconds:
@@ -1392,7 +1426,7 @@ def process_inbox(
         run.messages += 1
         try:
             message = gmail.get_message(message_id)
-            reason = _ignore_reason(message, bot, config)
+            reason = _ignore_reason(message, bot, config, staff)
             if reason:
                 _modify(gmail, message.id, [IGNORED_LABEL], [UNREAD])
                 run.ignored += 1
@@ -1437,6 +1471,14 @@ def process_inbox(
                 run.replies += 1
                 continue
 
+            if fresh and not config.sender_allowed(message.sender_email):
+                # In Staff but not an allowed sender: answered, never logged (D16)
+                _thread_reply(gmail, services.store, message, request_refusal(config), "", "",
+                              "reply")  # fmt: skip
+                _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                logger.info("request_refused")
+                run.replies += 1
+                continue
             result = process_request(_raw_request(message), services)
         except (GmailAuthError, SchemaError):
             raise

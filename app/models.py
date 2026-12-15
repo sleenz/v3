@@ -655,6 +655,10 @@ class AppConfig(_SheetRow):
     known_requesters: list[str] = Field(default_factory=list, alias="Known requesters")
     builder_email: str = Field(default="", alias="Builder email")
     allowed_senders: list[str] = Field(default_factory=list, alias="Allowed senders")
+    # Who may send new requests, in words, for the answer to anyone else in Staff (D16).
+    request_senders: str = Field(
+        default="GH GRC, VP Finance and Risk and VP ICC", alias="Who may send requests"
+    )
     # v1.2 decision A: no Drive by default. `Drive` turns task folders back on (DESIGN D5).
     file_storage: Literal["Drive", "None"] = Field(default="None", alias="File storage")
     # v1.2 item 11: email PDFs go to the AI unmasked. Blank or missing = on; FALSE/No turns it off.
@@ -739,7 +743,13 @@ class AppConfig(_SheetRow):
         return any(entry in (email, domain) for entry in self.allowed_senders)
 
     @field_validator(
-        "ai_provider", "ai_model", "sender_name", "file_storage", "ai_reads_pdfs", mode="before"
+        "ai_provider",
+        "ai_model",
+        "sender_name",
+        "file_storage",
+        "ai_reads_pdfs",
+        "request_senders",
+        mode="before",
     )
     @classmethod
     def _blank_uses_default(cls, value: object, info: ValidationInfo) -> object:
