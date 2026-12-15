@@ -475,6 +475,19 @@ def _record_failure(services: Services, key: str, error: Exception) -> int:
     return count
 
 
+def _unsent(store: Any, message: GmailMessage, error: Exception) -> None:
+    """An answer that could not be sent is never a silent drop (C20): `_failures` row
+    `reply:<message id>` with the error type, for the alert and for a person to follow up."""
+    logger.error("command_reply_failed", extra={"error_type": type(error).__name__})
+    try:
+        row = FailureRow(
+            key=f"reply:{message.id}", count=1, last_error=type(error).__name__, last_at=clock.now()
+        )
+        store.upsert_failure(row)
+    except Exception as write_error:
+        logger.error("failure_count_not_saved", extra={"error_type": type(write_error).__name__})
+
+
 def _modify(gmail: GmailClient, message_id: str, add: list[str], remove: list[str]) -> None:
     """Label change that never stops the run; a failure is retried by the next run."""
     try:
@@ -671,7 +684,7 @@ def _thread_reply(
     except GmailAuthError:
         raise
     except Exception as error:
-        logger.error("command_reply_failed", extra={"error_type": type(error).__name__})
+        _unsent(store, message, error)
 
 
 def _propose_by_email(
@@ -1322,7 +1335,7 @@ def _email_command(
     except GmailAuthError:
         raise
     except Exception as error:
-        logger.error("command_reply_failed", extra={"error_type": type(error).__name__})
+        _unsent(store, message, error)
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
     logger.info("email_command", extra={"kind": command.name, "n_changed": int(result.changed)})
     return True

@@ -259,3 +259,15 @@ def test_no_gemini_alert_when_it_works(mail):
     mail.run("backup")
     assert "ALERT: Gemini" not in _morning_summary(mail).text
     assert not [r for r in mail.failures() if r["Key"].startswith("ai:")]
+
+
+def test_an_answer_that_cannot_be_sent_leaves_a_failures_row(mail):
+    """C20: never a silent drop. The hint could not go, so `_failures` holds it."""
+    ask = assigned(mail)
+    mail.at(datetime(2026, 12, 1, 15, 0))
+    sent = mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
+    mail.api.fail_send = 1
+    mail.run("backup")
+    assert mail.replies_to(sent) == []
+    [row] = [r for r in mail.failures() if r["Key"] == f"reply:{sent.id}"]
+    assert row["Last error"] == "ConnectionError"

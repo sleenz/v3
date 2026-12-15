@@ -97,6 +97,7 @@ class FakeGmailApi:
         self._threads = 0
         self.watched: list[str] = []
         self.fail_modify: set[str] = set()  # message ids whose next label change fails once
+        self.fail_send = 0  # the next n sends fail (Gmail refuses or times out)
 
     # --- mailbox ------------------------------------------------------------------------------
 
@@ -155,6 +156,9 @@ class FakeGmailApi:
         return _Users(self)
 
     def _send(self, body: dict[str, Any]) -> dict[str, str]:
+        if self.fail_send:
+            self.fail_send -= 1
+            raise ConnectionError("send failed")
         raw = base64.urlsafe_b64decode(body["raw"] + "=" * (-len(body["raw"]) % 4))
         parsed = message_from_bytes(raw, policy=policy.compat32)
         if not parsed.get("Message-ID"):
