@@ -33,7 +33,6 @@ from tests.e2e_world import (
     KINDS,
     ROLES,
     K,
-    Kind,
     P,
     accepted,
     answered,
@@ -101,18 +100,10 @@ def test_a_reply_the_bot_cannot_read_gets_a_hint_naming_its_task(mail, kind, sha
 # --- understood: the change goes to the right one of the Doer's two tasks -------------------------
 
 
-def _understood_marks(kind: Kind, shape: str) -> list:
-    return [xfail(C11)] if kind.name in UNACCEPTED else []
-
-
 @pytest.mark.parametrize("ai", ["up", "down"])
 @pytest.mark.parametrize(
     ("kind", "shape"),
-    [
-        pytest.param(k, s, id=f"{k.name}-{s}", marks=_understood_marks(k, s))
-        for k in KINDS
-        for s in SHAPES
-    ],
+    [pytest.param(k, s, id=f"{k.name}-{s}") for k in KINDS for s in SHAPES],
 )
 def test_an_update_in_any_shape_reaches_its_task(mail, kind, shape, ai):
     got = kind.build(mail)

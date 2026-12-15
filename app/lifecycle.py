@@ -12,7 +12,7 @@ does not announce the same change a second time.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from html import escape
 from typing import Any, Literal
@@ -449,7 +449,11 @@ def run_command(command: Command, ctx: CommandContext) -> CommandResult:
         logger.info("command_duplicate", extra={"kind": command.name})
         return CommandResult("Already done.", command.task_id)
     try:
-        return _run(command, ctx)
+        accepted = _accept_first(command, ctx)
+        result = _run(command, ctx)
+        if accepted:
+            result = replace(result, reply=f"{accepted} {result.reply}", changed=True)
+        return result
     except SchemaError as error:
         if not all("has no column" in problem for problem in error.problems):
             raise
@@ -459,6 +463,33 @@ def run_command(command: Command, ctx: CommandContext) -> CommandResult:
             + "; ".join(error.problems)
             + "). Ask the manager to add it. Nothing changed."
         )
+
+
+# The Doer's own updates that also accept a task still waiting for their YES / NO (C11).
+AUTO_ACCEPT = frozenset({"progress", "review", "done", "blocked", "extension", "note",
+                         "submitted", "snooze"})  # fmt: skip
+
+
+def accepts_first(command: Command, task: Task | None, actor_name: str) -> bool:
+    """True when this update by `actor_name` also accepts `task` (decided 15 Dec 2026, C11)."""
+    return (
+        command.name in AUTO_ACCEPT
+        and task is not None
+        and task.awaiting_acceptance
+        and actor_name.casefold() == task.doer.strip().casefold()
+    )
+
+
+def _accept_first(command: Command, ctx: CommandContext) -> str:
+    """The Doer sent an update for a task they have not answered yet: the update is their YES
+    (Acceptance Accepted, In Progress), written before the update itself. "" otherwise."""
+    task_id = command.task_id or ctx.context_task_id
+    task = next((t for t in ctx.store.tasks() if t.id == task_id), None) if task_id else None
+    if not accepts_first(command, task, ctx.actor.name):
+        return ""
+    assert task is not None
+    _apply(ctx, task, "Accepted", {"Acceptance": "Accepted", "Status": "In Progress"})
+    return f"{task.id} is accepted and In Progress."
 
 
 def _run(command: Command, ctx: CommandContext) -> CommandResult:

@@ -676,6 +676,11 @@ def _propose_by_email(
         found = default_reviewer(task.reviewer, task.doer, store.staff())
         reviewer = found.name if found is not None else ""
     summary = replies.describe(command, task, [f.filename for f in files], reviewer)
+    from app.lifecycle import accepts_first
+
+    if accepts_first(command, task, person.name):  # C11: the YES also accepts the task
+        assert task is not None
+        summary += f"\nYour YES also accepts {task.id} (Status {task.status} → In Progress)."
     if replies.propose(store, person.name, "Email", pending, clock.now()):
         cancel = (
             "Reply NO if this is a new request instead: it is then logged as one."
@@ -690,6 +695,14 @@ def _propose_by_email(
         text = "I can't hold this for your confirmation (the sheet has no _conversations tab "
         text += "yet). Nothing changed; ask the manager to run installServiceTabs()."
     _thread_reply(gmail, store, message, text, person.name, command.task_id or "", "confirm")
+
+
+def _question_open_here(store: Any, person: Any, message: GmailMessage) -> bool:
+    """This person has a change waiting for YES that was asked in this thread."""
+    from app import replies
+
+    convo = replies.pending_confirm(store, person.name, "Email", clock.now())
+    return convo is not None and replies.Pending.load(convo.value).thread_id == message.thread_id
 
 
 def _acceptance_reply(
@@ -709,8 +722,14 @@ def _acceptance_reply(
     task = next((t for t in store.tasks() if t.id == task_id), None)
     if task is None or not acceptance.pending(task):
         return False
+    if _question_open_here(store, person, message):
+        return False  # a YES to the update shown in this thread, which also accepts (C11)
     answer = acceptance.answer_in(strip_noise(message.body_text) or message.body_text)
-    if answer is None and person.name.casefold() == task.doer.strip().casefold():
+    is_doer = person.name.casefold() == task.doer.strip().casefold()
+    if answer is None and is_doer and _understood_email(gmail, services, message, person,
+                                                        task_id, sheet_url):  # fmt: skip
+        return True  # an update ("70%", "review" + file): its YES also accepts the task (C11)
+    if answer is None and is_doer:
         hint = (f"I couldn't tell if that is a yes or a no. Reply YES to accept {task_id}, or "
                 "NO and the reason if you cannot take it.")  # fmt: skip
         _thread_reply(gmail, store, message, hint, person.name, task_id or "", "reply")
