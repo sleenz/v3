@@ -249,3 +249,22 @@ VP Finance and Risk, VP ICC) and, if you like, `Who may send requests` to their 
 | F9 | Doer with WhatsApp | Tap "Lihat file" on a task in WhatsApp | The email's subject is "[GRC] G-xxxx – files"; replying to it with unclear text gets the hint naming G-xxxx (no "reply NEW") | |
 | F10 | — (Cloud console) | Force-run `grc-recurring` | Its answer has `outbox_pruned`; `_outbox` keeps only rows from the last 90 days | |
 
+
+## Questions by email (DESIGN section 32)
+
+Each check twice: with Config `AI provider` = `Gemini API key` (**up**), then `Off` (**down**). Use
+a Doer with two open tasks, one titled like "Q3 financial report". Every check sends a **new
+email** to the bot (not a reply), and every one must leave **no new row** in Master.
+
+| # | Who, from which account | Sends (new email) | Expected reply, Gemini up | Expected reply, Gemini down | Pass up | Pass down |
+|---|---|---|---|---|---|---|
+| Q1 | Doer (not in Allowed senders) | `what is my task for today?` | "<Name>, your open tasks (2):" then both tasks, overdue / due today marked first | the same | | |
+| Q2 | Doer | `tugas saya apa?` | the same list | the same | | |
+| Q3 | Doer | `how's the Q3 report?` | "G-xxxx – Q3 financial report: due …, status …, progress …" | the same | | |
+| Q4 | Doer | `tugas hari ini` | "Due today or overdue: …" and, below, "Other open tasks:" | the same | | |
+| Q5 | Doer | `how's the report going?` | "Which task? Reply with its ID." and their open tasks | the same | | |
+| Q6 | Intern with an open task | `tugas saya apa?` | their open tasks (**not** "Only … may send new requests") | the same | | |
+| Q7 | Manager (an allowed sender) | `Kapan rapat komite berikutnya?`, then reply `NEW` | "Is this a new request? Reply NEW to log it.", then "Logged your email as a new request: G-xxxx." (the only check that adds a row) | the same | | |
+| Q8 | VP Finance and Risk (or VP ICC) | `Apa status laporan Q3?`, then reply `no` | "Is this a new request? Reply NEW to log it.", then "OK, nothing was logged." | the same | | |
+| Q9 | Doer | `Q3 financial report udah 70%` (no ID) | the 70% preview for that task, or "Which task?" if Gemini is unsure | "Which task? Reply with its ID." and their tasks; progress unchanged | | |
+| Q10 | Doer | Reply `G-xxxx 40` to the assignment email; before answering YES, set that task's Progress to 80% in the Sheet; then reply `YES` | "G-xxxx changed after you were asked (Progress …% → 80%), so nothing was saved. Send it again if you still want it."; Progress stays 80% | the same | | |

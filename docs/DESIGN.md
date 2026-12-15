@@ -1237,3 +1237,44 @@ end-to-end tests (`tests/test_e2e_followups.py`).
 - **WhatsApp files email.** Its subject is "[GRC] G-xxxx – files", so a reply to it is about
   that task.
 
+
+## 32. Questions are never tasks; a late YES never overwrites (15 Dec 2026)
+
+Asked by the owner on 15 Dec 2026. End-to-end tests in `tests/test_e2e_followups.py`
+(sections 7-10), each with Gemini up and down.
+
+- **A question from Staff is answered, never logged.** A new email (not a reply) from anyone in
+  Staff (interns included) is a question when Gemini reads it as `list`, `question` or `help`
+  (or as about a task without saying which), or when its first line ends with "?" or starts with
+  what / how / when / apa / kapan / gimana / berapa / status / tugas. Then:
+  - about their tasks ("what is my task for today?", "tugas saya apa?", "what do I have this
+    week"): **every open task** of theirs, sorted by due date, overdue and due today marked first
+    ("OVERDUE –", "DUE TODAY –"). `hari ini` / `today` still shows due today or overdue, and
+    adds "Other open tasks:" below;
+  - about one task, by ID or title (Gemini matches the title; without Gemini, the titles of the
+    person's own open tasks, at least two title words or the whole one-word title): its status;
+  - which task is unclear ("how's the report going?"): "Which task? Reply with its ID." and their
+    open tasks;
+  - what they want is unclear: the help text and their open tasks. An allowed sender (D16) gets
+    "Is this a new request? Reply NEW to log it." instead, and NEW logs the email (section 30).
+- **An allowed sender's question is not logged at once.** The same NEW question goes to an
+  allowed sender outside Staff (the VPs) whose new email looks like a question; NEW logs it,
+  NO answers "OK, nothing was logged.". A plain request from them is logged at once, as before.
+- **Gemini down: a title without an ID is never a request on its own.** A new email from Staff
+  that names one of their open tasks by title but no ID, and that Gemini did not read (down,
+  unsure, or `AI provider` Off), gets "Which task? Reply with its ID." and their open tasks. To an
+  allowed sender it adds "If this email is a new request, reply NEW and it is logged as one.", so
+  a real request that mentions a task title ("prepare the Q3 financial report format for Q4") is
+  not lost (D15). The same answer when Gemini reads an update but cannot tell which task.
+- **A late YES never overwrites.** A preview keeps the task's Status, Progress, Doer and Due date
+  (`_conversations` Pending `before`). If any of them changed before the YES (email) or Ya
+  (WhatsApp), nothing is saved: "G-xxxx changed after you were asked (Progress 40% → 80%), so
+  nothing was saved. Send it again if you still want it." (WhatsApp: "… sudah berubah sejak
+  ditanyakan (…), jadi tidak ada yang disimpan. Kirim lagi kalau masih perlu."). This covers a
+  task cancelled, done, reassigned, put on hold or updated by someone else after the preview.
+  Previews saved before this change have no `before` and are checked as before.
+- **Known limits.** The question words are a fixed list; a question without "?" that starts
+  otherwise ("Mau tanya soal laporan Q3") is a question only when Gemini reads it so. Title
+  matching without Gemini only knows the person's own open tasks: the Manager asking about
+  someone else's task by title without Gemini gets the help text or the NEW question, not its
+  status (`status G-xxxx` always works).
