@@ -402,7 +402,7 @@ def test_story6_with_gemini_down_the_plain_words_still_go_to_review(mail):
 # --- Story 7: "sudah selesai, tolong dicek" without the file --------------------------------------
 
 
-@pytest.mark.parametrize("ai", [pytest.param(a, marks=xfail(C12)) for a in AIS])
+@pytest.mark.parametrize("ai", AIS)
 def test_story7_done_without_the_file_asks_for_it(mail, ai):
     ask = cindy(mail, ai)
     at(mail, 15, 9)

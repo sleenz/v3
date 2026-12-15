@@ -118,7 +118,7 @@ def test_the_prompt_has_at_least_ten_examples_and_every_intent():
         ("kapan deadline {first}?", None, {"intent": "question", "task_id": "{first}"},
          "question", None),
         ("please send {second} for review", None, {"intent": "review", "task_id": "{second}"},
-         "change", ("review", "")),
+         "ask", None),  # no file attached: the bot asks for it first (C12)
         ("the manpower one is about 30% done", None,
          {"intent": "progress", "progress": 30, "task_id": "{second}", "confidence": 0.75},
          "change", ("progress", "30")),

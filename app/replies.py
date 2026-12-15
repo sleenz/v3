@@ -124,6 +124,8 @@ def _from_reading(
             return Understanding("ask", task_id=task_id, via=via, step="done_proof")
         command = Command("done", task_id)
     elif intent == "review":
+        if not has_files and not (task and task.link.strip()):  # C12: ask for the file first
+            return Understanding("ask", task_id=task_id, via=via, step="review_file")
         command = Command("review", task_id)
     elif intent == "submitted":  # section 28: how and when, as typed
         if not readable_submission(note):
@@ -224,6 +226,8 @@ def _by_phrase(
     task = tasks.get(known)
     if task is not None and task.status == "Approved" and not asks_review:
         return Understanding("ask", task_id=known, step="submit_how")
+    if not has_files and not (task and task.link.strip()):  # C12: ask for the file first
+        return Understanding("ask", task_id=known, step="review_file")
     return Understanding("change", Command("review", known), known)
 
 

@@ -844,6 +844,9 @@ ASK_BY_EMAIL = {
     "blocked_reason": "What is blocking {task}? Reply: blocked {task} <reason>",
     "extension_date": "Which new date for {task}? Reply: extend {task} 20 Nov",
     "done_proof": "Attach the proof and reply: done {task}",
+    "review_file": "Which file should the reviewer check? Reply with the file attached, e.g. "
+    "review {task}. Nothing was sent yet. (If the reviewer already has it, reply review {task} "
+    "without a file.)",
     "submit_how": "How and when was {task} submitted? Reply: submitted {task} hardcopy to OJK "
     "today 15:30 (or by email, WhatsApp, portal)",
 }
