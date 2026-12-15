@@ -1213,8 +1213,10 @@ end-to-end tests (`tests/test_e2e_followups.py`).
   <Config `Who may send requests`> may send new requests to the GRC tracker, so this email was
   not logged. Ask one of them to forward it …". The same holds for "reply NEW" and "NO, this is a
   new request", and such a sender is never offered them. Anyone else not allowed is ignored
-  (GRC/Ignored), as before. A full-time staff member's PROMPT forward is a new request too: it
-  needs them in `Allowed senders`.
+  (GRC/Ignored), as before. A Manager or full-time staff member keeps their PROMPT forwards
+  (decided 15 Dec 2026): a new request from them is logged when it assigns the work (a PROMPT
+  line, or their own note above a forward asking for an assignment), and section 26 decides
+  whom they may assign. Interns never assign, so their PROMPT forwards are answered, not logged.
 - **No silence.** A reply in a request's own thread whose row is not found (deleted, or its
   Source ID changed by hand) gets "I can't find the task for this thread, so nothing changed.
   Include the task ID …". Optional Staff column `Other emails` (comma-separated): a person's

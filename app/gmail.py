@@ -1298,6 +1298,26 @@ def staff_addresses(store: Any) -> frozenset[str]:
     return frozenset(address for p in store.staff() for address in p.emails)
 
 
+def _may_log_request(store: Any, config: AppConfig, message: GmailMessage) -> bool:
+    """An allowed sender (D16), or a Manager or full-time staff member whose email assigns the
+    work: a PROMPT line, or their own note above a forward that asks for an assignment (decided
+    15 Dec 2026: full-time staff keep their PROMPT forwards). Interns never assign."""
+    if config.sender_allowed(message.sender_email):
+        return True
+    person = _staff_sender(store, message)
+    if person is None or not person.can_assign:
+        return False
+    from app.extract import prompt as sender_prompt
+    from app.extract.clean import unwrap_forward
+
+    unwrapped = unwrap_forward(message.body_text or "", message.sender_name, message.sender_email)
+    typed = (unwrapped.manager_note or "") if unwrapped.forwarded else (message.body_text or "")
+    found, _ = sender_prompt.split_prompt_lines(typed)
+    if found:
+        return True
+    return unwrapped.forwarded and bool(sender_prompt.note_as_prompt(unwrapped.manager_note or ""))
+
+
 def request_refusal(config: AppConfig) -> str:
     """The answer to a Staff member who is not an allowed sender and sent a new request."""
     return (
@@ -1514,7 +1534,7 @@ def _each_message(
                 run.replies += 1
                 continue
 
-            if fresh and not config.sender_allowed(message.sender_email):
+            if fresh and not _may_log_request(services.store, config, message):
                 # In Staff but not an allowed sender: answered, never logged (D16)
                 _thread_reply(gmail, services.store, message, request_refusal(config), "", "",
                               "reply")  # fmt: skip

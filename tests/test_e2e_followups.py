@@ -402,3 +402,40 @@ def test_a_reply_to_the_whatsapp_files_email_is_about_its_task(open_mail):
     hint = mail.replies_to(note)[-1].text
     assert "I couldn't tell what to change on G-0001" in hint
     assert "reply NEW" not in hint  # a reply to the task's own email, not a new email
+
+
+# --- 1b. Full-time staff keep their PROMPT forwards (decided 15 Dec 2026) ----------------------
+
+
+def _forward_from(mail: Mail, sender: Person, note: str) -> None:
+    at(mail, DAY, 10, 0)
+    original = mail.external(REQUESTER, sender, "Permintaan data", "Mohon kirim data November.")
+    mail.forward(sender, original, note)
+    mail.run("push")
+
+
+def test_full_time_staff_may_assign_by_prompt_forward_without_being_an_allowed_sender(mail):
+    mail.ai.prompt_owner("Staff P")
+    _forward_from(mail, P, "PROMPT: assign this to Staff P")  # Staff P: full time, not allowed
+    task = mail.task("G-0001")
+    assert task.doer == "Staff P"  # assigning yourself: no YES / NO to yourself (section 27)
+
+
+def test_full_time_staff_note_asking_for_an_assignment_counts_too(mail):
+    mail.ai.prompt_owner("Staff P")
+    _forward_from(mail, P, "Please assign this to Staff P.")
+    assert mail.task("G-0001").doer == "Staff P"
+
+
+def test_full_time_staff_forward_without_an_assignment_is_refused(mail):
+    _forward_from(mail, P, "FYI, please handle.")
+    assert g_tasks(mail) == []
+    assert mail.inbox(P)[-1].text.startswith("Only GH GRC, VP Finance and Risk and VP ICC may")
+
+
+def test_an_interns_prompt_forward_is_refused(mail):
+    intern = Person("Staff B", "staff.b@example.com")  # an intern in the fixtures
+    mail.ai.prompt_owner("Staff B")
+    _forward_from(mail, intern, "PROMPT: assign this to Staff B")
+    assert g_tasks(mail) == []
+    assert mail.inbox(intern)[-1].text.startswith("Only GH GRC")
