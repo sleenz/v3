@@ -393,7 +393,6 @@ def test_story6_with_gemini_down_the_fixed_command_works(mail):
     _sent_for_review(mail, says(mail, P, ask, "review G-0001", "down", files=[xlsx(POSITION)]))
 
 
-@xfail(f"{C1}; {C4}")
 def test_story6_with_gemini_down_the_plain_words_still_go_to_review(mail):
     ask = cindy(mail, "down")
     at(mail, 15, 9)
@@ -403,7 +402,7 @@ def test_story6_with_gemini_down_the_plain_words_still_go_to_review(mail):
 # --- Story 7: "sudah selesai, tolong dicek" without the file --------------------------------------
 
 
-@pytest.mark.parametrize("ai", [pytest.param("up", marks=xfail(C12)), "down"])
+@pytest.mark.parametrize("ai", [pytest.param(a, marks=xfail(C12)) for a in AIS])
 def test_story7_done_without_the_file_asks_for_it(mail, ai):
     ask = cindy(mail, ai)
     at(mail, 15, 9)

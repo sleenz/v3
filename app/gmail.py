@@ -526,14 +526,42 @@ def _already_applied(services: Services, message_id: str) -> bool:
         return False
 
 
+def _offer_review(
+    gmail: GmailClient,
+    services: Services,
+    message: GmailMessage,
+    person: Any,
+    task: Task,
+    intake: bool,
+) -> bool:
+    """A file from the task's Doer or Owner that the words did not explain (C4): "I read this as:
+    send it for review", shown before → after with the reviewer and saved on YES."""
+    from app.commands import Command
+    from app.lifecycle import REVIEWABLE
+
+    names = {task.doer.strip().casefold(), task.owner.strip().casefold()} - {""}
+    if not _real_files(message) or task.status not in REVIEWABLE:
+        return False
+    if person.name.casefold() not in names:
+        return False
+    meant = "I read this as: send it for review with the attached file."
+    _propose_by_email(gmail, services.store, message, person, Command("review", task.id),
+                      intake=intake, extra=meant)  # fmt: skip
+    logger.info("review_offered", extra={"task_id": task.id})
+    return True
+
+
 def _hint_or_note(
     gmail: GmailClient, services: Services, message: GmailMessage, task: Task, label: str
 ) -> None:
     """A message in a task's thread that was not understood (C1): its text goes to the task's
     Notes; a Staff member gets a hint naming the task, unless it only says thanks. Someone
     outside the team gets no automatic answer."""
-    _note_task(services, message, task)
     person = _staff_sender(services.store, message)
+    if person is not None and _offer_review(gmail, services, message, person, task, False):
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+        return
+    _note_task(services, message, task)
     text = strip_noise(message.body_text) or message.body_text
     if person is not None and not is_acknowledgement(text):
         _thread_reply(gmail, services.store, message, task_hint(task.id), person.name, task.id,
@@ -641,7 +669,13 @@ def _propose_by_email(
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
                               email_id=message.id if files else "", intake=intake,
                               thread_id=message.thread_id)  # fmt: skip
-    summary = replies.describe(command, task, [f.filename for f in files])
+    reviewer = ""
+    if command.name == "review" and task is not None:
+        from app.route import default_reviewer
+
+        found = default_reviewer(task.reviewer, task.doer, store.staff())
+        reviewer = found.name if found is not None else ""
+    summary = replies.describe(command, task, [f.filename for f in files], reviewer)
     if replies.propose(store, person.name, "Email", pending, clock.now()):
         cancel = (
             "Reply NO if this is a new request instead: it is then logged as one."
@@ -1019,7 +1053,11 @@ def _task_message(
         _thread_reply(gmail, store, message, hint, person.name, "", "reply")
         _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
         return True
-    if _understood_email(gmail, services, message, person, task.id, sheet_url, new_email=True):
+    if _understood_email(gmail, services, message, person, task.id, sheet_url,
+                         new_email=not tagged):  # fmt: skip
+        return True
+    if _offer_review(gmail, services, message, person, task, intake=not tagged):
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD] if not tagged else [UNREAD, INBOX])
         return True
     _note_task(services, message, task)
     text = task_hint(task.id)

@@ -122,7 +122,8 @@ def test_review_as_the_first_line_works_even_with_gemini_down(mail, entry):
     [preview] = mail.replies_to(command)
     assert preview.text == (
         "Reply YES to confirm (nothing has changed yet):\n"
-        f"  Kirim G-0001 untuk review – Status G-0001: In Progress → In Review (file: {POSITION})\n"
+        f"  Kirim G-0001 untuk review ke Staff K – Status G-0001: In Progress → In Review "
+        f"(file: {POSITION})\n"
         "\nReply NO to cancel. This waits 30 minutes.\n"
     )
     assert mail.labels(command) == {"GRC/Command"} and mail.task("G-0001").status == "In Progress"
@@ -148,8 +149,6 @@ def test_review_as_the_first_line_works_even_with_gemini_down(mail, entry):
 # --- the replay of 1 Dec 2026 ---------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="C1 silent Notes; C4 no done/review rule; M1 logo as a file")  # fmt: skip
 @pytest.mark.parametrize("entry", ENTRIES)
 def test_replay_first_reply_in_the_assignment_thread_goes_to_review(mail, entry):
     ask = assigned(mail, entry)
@@ -171,8 +170,6 @@ def test_replay_first_reply_in_the_assignment_thread_goes_to_review(mail, entry)
     assert mail.replies_to(yes)[0].text == "G-0001 sent to Staff K for review.\n"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="C3 a new email about G-0001 becomes a new task; C4 no rule")  # fmt: skip
 @pytest.mark.parametrize("entry", ENTRIES)
 def test_replay_second_message_a_new_email_with_the_task_subject_is_no_new_task(mail, entry):
     assigned(mail, entry)

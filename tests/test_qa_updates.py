@@ -235,8 +235,8 @@ def test_new_email_review_with_a_file_then_yes_emails_the_reviewer():
     first = add(ctx, "ATMR report")
     email(ctx, "m-1", f"Please review {first}, draft attached", attachments=[DOCX])
     assert (
-        f"Kirim {first} untuk review – Status {first}: In Progress → In Review (file: draft.docx)"
-        in last_reply(ctx)
+        f"Kirim {first} untuk review ke Staff K – Status {first}: In Progress → In Review "
+        "(file: draft.docx)" in last_reply(ctx)
     )
     ctx.services.ai.reply = reading()
     answer(ctx, "m-2", "Yes")
