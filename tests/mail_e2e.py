@@ -236,19 +236,33 @@ UNKNOWN = {"task_id": None, "intent": "unknown", "progress": None, "note": None,
            "requested_date": None, "reply_to_user": "", "confidence": 0.9}  # fmt: skip
 
 
+# The reply reader's intents (prompts/reply_v2.md) for the commands it has one for. Reviewer and
+# Manager commands (approve, return, approve/reject extension, assign) and accept / decline
+# have no intent: a working Gemini can only answer `unknown` for them.
+INTENT_OF = {
+    "progress": "progress", "review": "review", "done": "done", "blocked": "blocked",
+    "extension": "extension", "snooze": "snooze", "note": "note", "submitted": "submitted",
+    "status": "question", "mine": "list", "today": "list", "week": "list", "all": "list",
+}  # fmt: skip
+AUTO = "auto"
+
+
 class ScriptedAI(FakeAIProvider):
-    """Gemini as a test needs it: `down()` (every call fails, as on 1 Dec) or `up()`, and what
-    it reads in the next reply (`reads(intent="review")`)."""
+    """Gemini as a test needs it.
+
+    By default (`auto`) it reads like a working Gemini: a first line that is a command it has an
+    intent for comes back as that intent, sure (0.9); anything else as `unknown`. `reads(...)`
+    fixes the next readings; `down()` makes every call fail, as on 1 Dec 2026."""
 
     def __init__(self) -> None:
-        super().__init__(result=AI_RESULT, reply=dict(UNKNOWN))
+        super().__init__(result=AI_RESULT, reply=AUTO)
 
     def down(self, error: Exception | None = None) -> None:
         failure = error or TimeoutError()
         self.error, self.reply, self.edit = failure, failure, failure
 
     def up(self) -> None:
-        self.error, self.reply, self.edit = None, dict(UNKNOWN), None
+        self.error, self.reply, self.edit = None, AUTO, None
 
     def reads(self, **reading: Any) -> None:
         self.error = None
@@ -258,6 +272,38 @@ class ScriptedAI(FakeAIProvider):
         from app.extract.ai import PromptReading
 
         self.reading = PromptReading.model_validate({"owner": owner, **reading})
+
+    def read_reply(self, prompt: str) -> Any:
+        if self.reply != AUTO:
+            return super().read_reply(prompt)
+        from app.commands import parse_command
+        from app.extract.reply import ReplyReading
+
+        self.reply_calls.append(prompt)
+        message = prompt.split("\nMessage:\n", 1)[-1]
+        first = next((line for line in message.splitlines() if line.strip()), "")
+        command = parse_command(first.strip(), has_context=True)
+        reading = dict(UNKNOWN)
+        if command is not None and command.name in INTENT_OF:
+            reading.update(intent=INTENT_OF[command.name], task_id=command.task_id)
+            if command.name == "progress" and command.value.isdigit():
+                reading["progress"] = int(command.value)
+            elif command.name in ("blocked", "submitted", "note") and command.value:
+                reading["note"] = command.value
+            elif command.name == "extension" and command.value:
+                reading["requested_date"] = _iso_date(command.value)
+        return ReplyReading.model_validate(reading)
+
+
+def _iso_date(value: str) -> str | None:
+    from datetime import datetime as moment
+
+    for pattern in ("%Y-%m-%d", "%d %b %Y", "%d %B %Y"):
+        try:
+            return moment.strptime(value.strip(), pattern).date().isoformat()
+        except ValueError:
+            continue
+    return None
 
 
 # --- the world ------------------------------------------------------------------------------------

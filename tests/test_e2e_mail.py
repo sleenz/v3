@@ -33,13 +33,6 @@ def _text(stored) -> str:
     return _received(stored).text
 
 
-@pytest.fixture
-def mail(monkeypatch):
-    world = Mail(monkeypatch)
-    yield world
-    world.close()
-
-
 def assigned(mail: Mail, entry: str = "backup") -> Received:
     """1 Dec 2026, as in production: the Manager forwards a request with a PROMPT line at 12:48,
     the YES / NO assignment email goes out at 12:50, the Doer answers YES at 12:56.

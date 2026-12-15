@@ -47,3 +47,13 @@ def clean_environment(monkeypatch):
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def mail(monkeypatch):
+    """The end-to-end mail world (tests/mail_e2e.py): real MIME through the production routes."""
+    from tests.mail_e2e import Mail
+
+    world = Mail(monkeypatch)
+    yield world
+    world.close()
