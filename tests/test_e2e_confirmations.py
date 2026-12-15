@@ -88,7 +88,6 @@ def test_two_people_two_pending_changes_each_yes_is_their_own(mail):
     assert state(mail) == {"G-0001": ("In Progress", "0.8"), "G-0002": ("In Progress", "0.4")}
 
 
-@xfail(C17)
 @pytest.mark.parametrize("order", ["first_then_second", "second_then_first"])
 def test_two_pending_changes_on_two_tasks_each_yes_goes_to_its_own(mail, order):
     ask, second = world(mail)

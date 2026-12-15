@@ -370,15 +370,15 @@ def _rows(store: SheetStore) -> list[Conversation]:
 def propose(
     store: SheetStore, person: str, channel: Channel, pending: Pending, now: datetime
 ) -> bool:
-    """Keep the change until Ya/YES (one open question per person). False: no tab to keep it.
+    """Keep the change until Ya/YES. False: no tab to keep it. One open question per email
+    thread (C17: a second change asked in another thread keeps the first open, and each YES
+    confirms its own); on WhatsApp, one per person.
     A submission keeps the moment it was read as, so YES writes what was shown (QA6-B6)."""
     if pending.name == "submitted":
         from app import submission
 
         pending.value = submission.freeze(pending.value, now)
-    rows = [
-        r for r in _rows(store) if r.person.casefold() != person.casefold() and r.expires_at > now
-    ]
+    rows = [r for r in _rows(store) if r.expires_at > now and not _replaced(r, person, pending)]
     rows.append(
         Conversation(
             person=person,
@@ -397,47 +397,71 @@ def propose(
     return True
 
 
+def _thread(row: Conversation) -> str:
+    try:
+        return Pending.load(row.value).thread_id
+    except Exception:  # an unreadable row belongs to no thread
+        return ""
+
+
+def _replaced(row: Conversation, person: str, pending: Pending) -> bool:
+    """A new question replaces the person's open ones, except email questions asked in other
+    threads (C17)."""
+    if row.person.casefold() != person.casefold():
+        return False
+    if pending.thread_id and row.channel == "Email" and row.pending_action == "confirm":
+        return _thread(row) == pending.thread_id
+    return True
+
+
+def _mine(row: Conversation, person: str, channel: Channel | None, thread_id: str | None) -> bool:
+    return (
+        row.person.casefold() == person.casefold()
+        and (channel is None or row.channel == channel)
+        and row.pending_action == "confirm"
+        and (thread_id is None or _thread(row) == thread_id)
+    )
+
+
 def pending_confirm(
-    store: SheetStore, person: str, channel: Channel, now: datetime
+    store: SheetStore,
+    person: str,
+    channel: Channel,
+    now: datetime,
+    thread_id: str | None = None,
 ) -> Conversation | None:
-    """The person's open confirmation on this channel (not removed)."""
+    """The person's open confirmation on this channel; with `thread_id`, the one asked in that
+    email thread (C17)."""
     return next(
-        (
-            r
-            for r in _rows(store)
-            if r.person.casefold() == person.casefold()
-            and r.channel == channel
-            and r.pending_action == "confirm"
-            and r.expires_at > now
-        ),
+        (r for r in _rows(store) if _mine(r, person, channel, thread_id) and r.expires_at > now),
         None,
     )
 
 
 def expired_confirm(
-    store: SheetStore, person: str, channel: Channel, now: datetime
+    store: SheetStore,
+    person: str,
+    channel: Channel,
+    now: datetime,
+    thread_id: str | None = None,
 ) -> Conversation | None:
-    """The person's confirmation on this channel that ran out in the last day (QA-B2)."""
+    """The person's confirmation on this channel (in that thread) that ran out in the last day
+    (QA-B2)."""
     return next(
         (
             r
             for r in _rows(store)
-            if r.person.casefold() == person.casefold()
-            and r.channel == channel
-            and r.pending_action == "confirm"
+            if _mine(r, person, channel, thread_id)
             and now - timedelta(days=1) < r.expires_at <= now
         ),
         None,
     )
 
 
-def drop_confirm(store: SheetStore, person: str) -> None:
+def drop_confirm(store: SheetStore, person: str, thread_id: str | None = None) -> None:
+    """Drop the person's open question(s); with `thread_id`, only the one in that thread."""
     rows = _rows(store)
-    keep = [
-        r
-        for r in rows
-        if not (r.person.casefold() == person.casefold() and r.pending_action == "confirm")
-    ]
+    keep = [r for r in rows if not _mine(r, person, None, thread_id)]
     if len(keep) != len(rows):
         store.rewrite_service(CONVERSATIONS, keep)
 

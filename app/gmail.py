@@ -701,8 +701,8 @@ def _question_open_here(store: Any, person: Any, message: GmailMessage) -> bool:
     """This person has a change waiting for YES that was asked in this thread."""
     from app import replies
 
-    convo = replies.pending_confirm(store, person.name, "Email", clock.now())
-    return convo is not None and replies.Pending.load(convo.value).thread_id == message.thread_id
+    now = clock.now()
+    return replies.pending_confirm(store, person.name, "Email", now, message.thread_id) is not None
 
 
 def _acceptance_reply(
@@ -762,8 +762,8 @@ def _email_confirmation(
     if person is None:
         return False
     first = next((line for line in strip_noise(message.body_text).splitlines() if line.strip()), "")
-    convo = replies.pending_confirm(store, person.name, "Email", clock.now())
-    if convo is None:
+    convo = replies.pending_confirm(store, person.name, "Email", clock.now(), message.thread_id)
+    if convo is None:  # nothing asked in this thread (C17: other threads keep their own)
         return _late_answer(gmail, services, message, person, first)
     pending = replies.Pending.load(convo.value)
     if pending.thread_id and message.thread_id != pending.thread_id:
@@ -775,14 +775,14 @@ def _email_confirmation(
         elif replies.is_no(first):
             answer = "OK, nothing was logged."
         else:
-            replies.drop_confirm(store, person.name)
+            replies.drop_confirm(store, person.name, message.thread_id)
             return False
-        replies.drop_confirm(store, person.name)
+        replies.drop_confirm(store, person.name, message.thread_id)
         _thread_reply(gmail, store, message, answer, person.name, "", "command")
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
         return True
     if not (replies.is_no(first) or replies.is_yes(first)):
-        replies.drop_confirm(store, person.name)  # anything else drops the question
+        replies.drop_confirm(store, person.name, message.thread_id)  # anything else drops it
         return False
     # The question is dropped only once its answer has been acted on, so a failure here is
     # retried with the question still open (D15, QA-B4).
@@ -824,7 +824,7 @@ def _email_confirmation(
         logger.info(
             "email_confirmed", extra={"kind": pending.name, "n_changed": int(result.changed)}
         )
-    replies.drop_confirm(store, person.name)
+    replies.drop_confirm(store, person.name, message.thread_id)
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
     return True
 
@@ -837,7 +837,7 @@ def _late_answer(
     from app import replies
 
     store = services.store
-    old = replies.expired_confirm(store, person.name, "Email", clock.now())
+    old = replies.expired_confirm(store, person.name, "Email", clock.now(), message.thread_id)
     if old is None or not (replies.is_yes(first) or replies.is_no(first)):
         return False
     pending = replies.Pending.load(old.value)
@@ -852,7 +852,7 @@ def _late_answer(
         )
         if pending.intake:
             _modify(gmail, pending.message_id, [], [INBOX])
-    replies.drop_confirm(store, person.name)
+    replies.drop_confirm(store, person.name, message.thread_id)
     _thread_reply(gmail, store, message, text, person.name, pending.task_id or "", "command")
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
     logger.info("email_confirm_late", extra={"kind": pending.name})
