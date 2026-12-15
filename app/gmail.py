@@ -723,8 +723,8 @@ def _propose_by_email(
     intake = intake and store.config().sender_allowed(message.sender_email)  # D16
     task = next((t for t in store.tasks() if t.id == command.task_id), None)
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
-                              email_id=email_id, intake=intake,
-                              thread_id=message.thread_id)  # fmt: skip
+                              email_id=email_id, intake=intake, thread_id=message.thread_id,
+                              before=replies.snapshot(task))  # fmt: skip
     reviewer = ""
     if command.name == "review" and task is not None:
         from app.route import default_reviewer
@@ -859,6 +859,18 @@ def _email_confirmation(
     elif replies.is_no(first):
         _thread_reply(gmail, store, message, "Cancelled. Nothing changed.", person.name,
                       pending.task_id or "", "command")  # fmt: skip
+    elif replies.is_yes(first) and (
+        moved := replies.changed_since(
+            pending, next((t for t in store.tasks() if t.id == pending.task_id), None)
+        )
+    ):  # the task changed after the question: a late YES never overwrites it (section 32)
+        _thread_reply(gmail, store, message,
+                      f"{pending.task_id} changed after you were asked ({moved}), so nothing "
+                      "was saved. Send it again if you still want it.",
+                      person.name, pending.task_id or "", "command")  # fmt: skip
+        if pending.intake:
+            _modify(gmail, pending.message_id, [], [INBOX])
+        logger.info("stale_yes", extra={"task_id": pending.task_id})
     elif replies.is_yes(first):
         files: list[Attachment] = []
         if pending.email_id:

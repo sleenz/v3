@@ -72,6 +72,7 @@ class Pending:
     email_id: str = ""  # the email whose attachments go with it
     thread_id: str = ""  # email: the YES must come in this thread (QA6-C1)
     intake: bool = False  # a new email read as an update: NO logs it as a request (s. 24)
+    before: dict[str, str] = field(default_factory=dict)  # the task when asked (section 32)
 
     def command(self) -> Command:
         return Command(self.name, self.task_id, self.value)  # type: ignore[arg-type]
@@ -87,6 +88,27 @@ class Pending:
 def _pct(task: Task) -> int:
     value = task.progress_value
     return round(value * 100) if value is not None else 0
+
+
+def snapshot(task: Task | None) -> dict[str, str]:
+    """What a YES must still find on the task (section 32): Status, Progress, Doer, Due date."""
+    if task is None:
+        return {}
+    due = f"{task.due_date:%d %b %Y}" if task.due_date else ""
+    return {"Status": task.status, "Progress": f"{_pct(task)}%", "Doer": task.doer, "Due date": due}
+
+
+def changed_since(pending: Pending, task: Task | None) -> str:
+    """What changed on the task since the question was asked ("" when nothing did): a YES then
+    saves nothing, so a late YES never overwrites someone else's change."""
+    if not pending.before or task is None:
+        return ""
+    now = snapshot(task)
+    return "; ".join(
+        f"{field_name} {old or '(blank)'} → {now.get(field_name) or '(blank)'}"
+        for field_name, old in pending.before.items()
+        if now.get(field_name, old) != old
+    )
 
 
 def task_lines(tasks: list[Task]) -> list[TaskLine]:

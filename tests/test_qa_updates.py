@@ -737,6 +737,17 @@ def test_whatsapp_typed_answers_to_a_proposal(answer_text, value, outcome):
     assert task(ctx, first).progress_value == value
 
 
+def test_whatsapp_ya_after_the_task_changed_saves_nothing():
+    """Section 32: progress 40% → 70% asked; someone sets 80% before the Ya; nothing saved."""
+    ctx = context()
+    first = add(ctx, "ATMR report")
+    assert handle_message(wa_text(f"{first} 70"), ctx) == "confirm_progress"
+    ctx.store.update_task(first, {"Progress": "0.8"})
+    assert handle_message(wa_text("ya"), ctx) == "confirm_stale"
+    assert task(ctx, first).progress_value == 0.8
+    assert "sudah berubah sejak ditanyakan (Progress 40% → 80%)" in ctx.wa.texts[-1][1]
+
+
 def test_whatsapp_reply_to_a_card_uses_the_card_task_over_the_ai():
     ctx = ai_ctx(intent="progress", progress=70, task_id="G-0002")
     first = add(ctx, "ATMR report")

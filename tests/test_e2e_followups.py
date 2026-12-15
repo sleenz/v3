@@ -634,3 +634,38 @@ def test_gemini_down_a_title_without_an_id_offers_new_to_an_allowed_sender(open_
     mail.reply(P, answer, "NEW")
     mail.run("push")
     assert len(g_tasks(mail)) == len(before) + 1
+
+
+# --- 10. A YES to a preview the task has moved past changes nothing (section 32) -----------------
+
+STALE = {
+    "cancelled": ({"Status": "Cancelled"}, "Status In Progress → Cancelled"),
+    "done": ({"Status": "Done"}, "Status In Progress → Done"),
+    "reassigned": ({"Doer": "Staff A"}, "Doer Staff P → Staff A"),
+    "on hold": ({"Status": "On Hold"}, "Status In Progress → On Hold"),
+    "progress": ({"Progress": "0.8"}, "Progress 40% → 80%"),
+}
+
+
+@pytest.mark.parametrize("case", list(STALE))
+def test_a_yes_after_the_task_changed_is_refused_and_changes_nothing(mail, case):
+    ask = accepted(mail)
+    set_cells(mail, "G-0001", {"Progress": "0.4"})
+    at(mail, DAY, 14, 0)
+    update = mail.reply(P, ask, "G-0001 70")
+    mail.run("push")
+    [preview] = mail.replies_to(update)
+    assert "Progress G-0001: 40% → 70%" in preview.text
+    cells, what = STALE[case]
+    set_cells(mail, "G-0001", cells)  # by hand in the Sheet, or by someone else's YES
+    before = mail.task("G-0001")
+    at(mail, DAY, 14, 5)
+    yes = mail.reply(P, preview, "YES")
+    mail.run("push")
+    [answer] = mail.replies_to(yes)
+    assert answer.text.strip() == (
+        f"G-0001 changed after you were asked ({what}), so nothing was saved. "
+        "Send it again if you still want it."
+    )
+    assert mail.task("G-0001") == before
+    assert [r for r in mail.progress("G-0001") if "70" in r[2]] == []

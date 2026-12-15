@@ -858,7 +858,7 @@ def _handle_reply(
     names = [m.filename for m in message.media]
     pending = replies.Pending(
         command.name, command.task_id, command.value, message.id,
-        [m.model_dump() for m in message.media],
+        [m.model_dump() for m in message.media], before=replies.snapshot(task),
     )  # fmt: skip
     if not replies.propose(store, person.name, "WhatsApp", pending, now):
         _reply(ctx, message.sender, "Belum bisa menyimpan konfirmasi (tab _conversations "
@@ -912,6 +912,12 @@ def _confirm_answer(
     if answer == "edit":
         _reply(ctx, person.wa_id, "Ketik perubahan yang benar.", pending.task_id or "")
         return "confirm_edit"
+    task = next((t for t in store.tasks() if t.id == pending.task_id), None)
+    if moved := replies.changed_since(pending, task):  # a late Ya never overwrites (s. 32)
+        text = (f"{pending.task_id} sudah berubah sejak ditanyakan ({moved}), jadi tidak ada "
+                "yang disimpan. Kirim lagi kalau masih perlu.")  # fmt: skip
+        _reply(ctx, person.wa_id, text, pending.task_id or "")
+        return "confirm_stale"
     media = [WAMedia.model_validate(item) for item in pending.media]
     files, failed = _download(ctx, media)
     result = run_command(
