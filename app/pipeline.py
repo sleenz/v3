@@ -347,6 +347,10 @@ def process_request(raw: RawRequest, services: Services, today: date | None = No
                 unwrapped = replace(unwrapped, body=rest)
         elif found:
             flags.append(PROMPT_NOT_ASSIGNER_FLAG if submitter else PROMPT_NOT_STAFF_FLAG)
+        elif unwrapped.forwarded and may_assign:  # C7: "Please assign this to …" above a forward
+            note = sender_prompt.note_as_prompt(unwrapped.manager_note or "")
+            if note:
+                flags.append(sender_prompt.NOTE_PROMPT_FLAG)
     elif note and not may_assign:  # a WhatsApp PROMPT
         flags.append(PROMPT_NOT_ASSIGNER_FLAG if submitter else PROMPT_NOT_STAFF_FLAG)
         note, prompt_ignored = "", True

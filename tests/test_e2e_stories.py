@@ -206,7 +206,7 @@ def test_story1_a_prompt_forward_assigns_and_the_doer_gets_the_files(mail, ai):
     assert ("Assignment emailed", "Doer", "", "Staff C") in mail.audit("G-0001")
 
 
-@pytest.mark.parametrize("ai", [pytest.param(a, marks=xfail(C7)) for a in AIS])
+@pytest.mark.parametrize("ai", AIS)
 def test_story1b_the_managers_note_without_prompt_assigns_too(mail, ai):
     gemini(mail, ai)
     at(mail, 9, 30)
@@ -219,6 +219,41 @@ def test_story1b_the_managers_note_without_prompt_assigns_too(mail, ai):
     mail.run("push")
     task = mail.task("G-0001")
     assert (task.doer, task.reviewer, task.due_date) == ("Staff C", "Staff J", date(2026, 12, 4))
+
+
+def _forward_with_note(mail: Mail, sender: Person, note: str) -> None:
+    at(mail, 9, 30)
+    original = mail.external(REGULATOR, sender, "Rekomendasi perbaikan tata kelola",
+                             "Mohon tindak lanjuti rekomendasi terlampir.",
+                             files=[xlsx("Rekomendasi.xlsx")])  # fmt: skip
+    mail.forward(sender, original, note)
+    mail.run("push")
+
+
+@pytest.mark.parametrize("ai", AIS)
+def test_story1c_the_note_above_the_managers_signature_assigns_not_the_signature(mail, ai):
+    """The shape of G-0010 (15 Dec 2026): a note, then the Manager's signature naming him."""
+    gemini(mail, ai)
+    if ai == "up":
+        mail.ai.prompt_owner("Staff C")
+    _forward_with_note(mail, K, "Please assign this to Staff C. Check the attachment and pay "
+                       "attention to the deadline.")  # fmt: skip
+    task = mail.task("G-0001")
+    assert (task.doer, task.status, task.acceptance) == ("Staff C", "Proposed", "Pending")
+    assert any("note above the forward" in flag for flag in task.flags)
+
+
+def test_story1c_an_interns_note_assigns_nobody(mail):
+    mail.ai.prompt_owner("Staff D")
+    _forward_with_note(mail, C, "Please assign this to Staff D.")
+    assert mail.task("G-0001").doer != "Staff D"
+
+
+def test_story1c_a_note_that_asks_no_assignment_is_routed_by_the_rules(mail):
+    _forward_with_note(mail, K, "FYI, for your information.")
+    task = mail.task("G-0001")
+    assert task.acceptance != "Pending"
+    assert not any("note above the forward" in flag for flag in task.flags)
 
 
 # --- Story 2: "siap"; another Doer declines; the Manager reassigns -------------------------------
