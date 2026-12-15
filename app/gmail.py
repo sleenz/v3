@@ -519,6 +519,12 @@ def is_acknowledgement(text: str) -> bool:
     return bool(words) and len(words) <= 6 and all(w in _ACK_WORDS for w in words)
 
 
+NO_TASK_HINT = (
+    "I can't find the task for this thread, so nothing changed. Include the task ID "
+    "(e.g. G-0012) in your reply, or reply with one line such as: status G-0012"
+)
+
+
 def task_hint(task_id: str) -> str:
     """The answer to a message about a task that neither the AI nor the rules understood."""
     return "\n".join([
@@ -643,7 +649,7 @@ REMINDER_HELP = (
 
 
 def _staff_sender(store: Any, message: GmailMessage) -> Any:
-    return next((p for p in store.staff() if p.email.strip().lower() == message.sender_email), None)
+    return next((p for p in store.staff() if p.has_email(message.sender_email)), None)
 
 
 def is_signature_image(attachment: Attachment) -> bool:
@@ -1272,7 +1278,7 @@ def _ignore_reason(
 
 def staff_addresses(store: Any) -> frozenset[str]:
     """Every address that belongs to someone in Staff."""
-    return frozenset(p.email.strip().lower() for p in store.staff() if p.email.strip())
+    return frozenset(address for p in store.staff() for address in p.emails)
 
 
 def request_refusal(config: AppConfig) -> str:
@@ -1297,9 +1303,7 @@ def _email_command(
     from app.lifecycle import CommandContext, run_command
 
     store = services.store
-    person = next(
-        (p for p in store.staff() if p.email.strip().lower() == message.sender_email), None
-    )
+    person = _staff_sender(store, message)
     if person is None:
         return False
     found = _TASK_SUBJECT.search(message.subject or "")
@@ -1466,8 +1470,10 @@ def process_inbox(
                 task = next((t for t in map(services.store.task_by_source_id, logged) if t), None)
                 if task is not None:  # a reply in the request's own thread (C1)
                     _hint_or_note(gmail, services, message, task, REPLY_LABEL)
-                else:
+                else:  # its row is gone or its Source ID was changed: never silent
+                    _thread_reply(gmail, services.store, message, NO_TASK_HINT, "", "", "reply")
                     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                    logger.info("thread_task_missing")
                 run.replies += 1
                 continue
 

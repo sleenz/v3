@@ -145,8 +145,19 @@ class StaffMember(_SheetRow):
     # Free text (e.g. `Yes`, or the date consent was given); for the reminder engine (v1.4 part 2).
     whatsapp_opt_in: str = Field(default="", alias="WhatsApp opt-in")
     reminders_paused: str = Field(default="", alias="Reminders paused")
+    # Optional: the person's other addresses (aliases), comma-separated, read as the same person.
+    other_emails: str = Field(default="", alias="Other emails")
 
     _dates = field_validator("internship_end", mode="before")(_text_date)
+
+    @property
+    def emails(self) -> frozenset[str]:
+        """Email plus Other emails, lower case."""
+        parts = [self.email, *self.other_emails.replace(";", ",").split(",")]
+        return frozenset(p.strip().lower() for p in parts if p.strip())
+
+    def has_email(self, address: str) -> bool:
+        return address.strip().lower() in self.emails
 
     @property
     def division_list(self) -> list[str]:
@@ -784,7 +795,7 @@ REQUIRED_CONFIG_SETTINGS: tuple[str, ...] = tuple(
 
 OPTIONAL_STAFF_COLUMNS = frozenset(
     {"WhatsApp", "Title", "Department", "Divisions", "Reports to", "Reminder channel",
-     "WhatsApp opt-in", "Reminders paused"}
+     "WhatsApp opt-in", "Reminders paused", "Other emails"}
 )  # fmt: skip
 
 REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {

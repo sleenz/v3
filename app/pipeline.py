@@ -296,7 +296,7 @@ def _staff_member(store: SheetStore, email: str) -> StaffMember | None:
     wanted = email.strip().lower()
     if not wanted:
         return None
-    return next((p for p in store.staff() if p.email.strip().lower() == wanted), None)
+    return next((p for p in store.staff() if p.has_email(wanted)), None)
 
 
 def _unique_contacts(contacts: list[Contact]) -> list[Contact]:
