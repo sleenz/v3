@@ -803,19 +803,13 @@ def _handle_reply(
     all_tasks = [t for t in store.tasks() if t.id]
     staff = store.staff()
     mine = wa_ui.my_tasks(person, all_tasks, staff)
-    # Section 30: a message naming an existing task is about that task, never a new request.
-    names_task = task_id_in(text) in {t.id for t in all_tasks}
-    if not mine and not replied_to_bot and not names_task and parse_command(text) is None:
+    if not mine and not replied_to_bot and parse_command(text) is None:
         return None
     config = store.config()
     understood = replies.understand(
         text, person, mine, linked, ctx.services.ai, config.ai_provider != "Off",
         config.mask_emails_for_ai, now.date(), has_files=bool(message.media),
     )  # fmt: skip
-    if understood.ai_error:
-        from app import ai_health
-
-        ai_health.record(store, understood.ai_error)
     command = understood.command
     if understood.kind == "pick" and command is not None and command.name == "assign":
         implicit = _context_task(ctx, message, implicit=True)  # "assign that to Cia" (A1)
@@ -823,10 +817,10 @@ def _handle_reply(
             command = Command("assign", implicit, command.value)
             understood = replies.Understanding("change", command, implicit, understood.via)
     kind = understood.kind
-    if kind == "request" and not names_task:
+    if kind == "request":
         return None
-    if kind in ("nothing", "request"):
-        if not replied_to_bot and not names_task:
+    if kind == "nothing":
+        if not replied_to_bot:
             return None
         _reply(ctx, message.sender, "Maaf, saya belum paham. " + REPLY_HELP, linked or "")
         return "reply_not_understood"

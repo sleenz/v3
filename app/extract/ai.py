@@ -485,7 +485,6 @@ def provider_from_config(
 class AIOutcome:
     result: AIResult | None
     flags: list[str] = field(default_factory=list)
-    error: str = ""  # the last failure ("Timeout", "ClientError 404"): section 30 alert
 
 
 def _normalise_quote(text: str) -> str:
@@ -597,5 +596,4 @@ def run_ai(
             return AIOutcome(checked, flags)
         if error_type == "NotConfigured" or _permanent(status):
             break
-    error = f"{error_type} {status}" if status else error_type
-    return AIOutcome(None, [AI_UNAVAILABLE_FLAG], error)
+    return AIOutcome(None, [AI_UNAVAILABLE_FLAG])
