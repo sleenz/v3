@@ -96,6 +96,7 @@ class FakeGmailApi:
         self._ids = 0
         self._threads = 0
         self.watched: list[str] = []
+        self.fail_modify: set[str] = set()  # message ids whose next label change fails once
 
     # --- mailbox ------------------------------------------------------------------------------
 
@@ -217,6 +218,9 @@ class FakeGmailApi:
         return result
 
     def _modify(self, id: str, body: dict[str, Any]) -> dict[str, Any]:
+        if id in self.fail_modify:
+            self.fail_modify.discard(id)
+            raise ConnectionError("label change failed")  # e.g. the instance stopped mid-run
         stored = self.messages[id]
         known = set(self.label_ids.values())
         for label in body.get("addLabelIds", []):
