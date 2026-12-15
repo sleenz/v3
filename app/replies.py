@@ -89,7 +89,11 @@ def task_lines(tasks: list[Task]) -> list[TaskLine]:
 
 
 def _from_reading(
-    reading: ReplyReading, task_id: str | None, tasks: dict[str, Task], has_files: bool
+    reading: ReplyReading,
+    task_id: str | None,
+    tasks: dict[str, Task],
+    has_files: bool,
+    thread_kind: str = "",
 ) -> Understanding:
     intent = reading.intent
     via: Literal["ai"] = "ai"
@@ -128,9 +132,23 @@ def _from_reading(
     elif intent == "snooze":
         when = reading.requested_date.isoformat() if reading.requested_date else ""
         command = Command("snooze", task_id, when)
+    elif intent in ("approve", "return"):  # a Reviewer's verdict, or a Manager's decision (C9)
+        if thread_kind == "extension_requested":
+            command = Command("extension_ok" if intent == "approve" else "extension_no", task_id)
+        elif intent == "approve":
+            command = Command("approve", task_id)
+        else:
+            command = Command("return", task_id, note)
     else:  # note
         command = Command("note", task_id, note)
     return Understanding("change", command, task_id, via, ai_text=reading.reply_to_user)
+
+
+# Commands the reply reader has no intent for: always read by the rules (C9).
+RULES_ONLY = frozenset({
+    "approve", "return", "extension_ok", "extension_no", "assign", "accept", "decline", "undo",
+    "pause", "resume", "mine", "today", "week", "all", "recurring", "files", "status",
+})  # fmt: skip
 
 
 def understand(
@@ -143,21 +161,31 @@ def understand(
     mask_emails: bool,
     today: date,
     has_files: bool = False,
+    thread_kind: str = "",
 ) -> Understanding:
-    """One typed message → what to do. Never writes anything."""
+    """One typed message → what to do. Never writes anything.
+
+    A fixed command (section 19) with its task ID ("approve G-0012", "review G-0012"), or one the
+    AI has no intent for ("approve", "assign G-0012 to …", "approve extension"), is read by the
+    rules and never sent to the AI: it works the same with Gemini up or down, and the AI cannot
+    read it as something else (C9). Everything else goes to the AI first, the rules as fallback.
+    `thread_kind` is the kind of bot email the message answers (`_outbox`), so "ok setuju" to an
+    "extension asked" email approves the extension."""
     tasks = {t.id: t for t in open_tasks}
     single = open_tasks[0].id if len(open_tasks) == 1 else None
     named = task_id_in(text)
     known = linked or named  # mapping order: replied-to message, then an ID in the text
     reading = None
-    if ai_on and text.strip():
+    typed = parse_command(text, has_context=(known or single) is not None)
+    exact = typed is not None and (typed.task_id is not None or typed.name in RULES_ONLY)
+    if ai_on and text.strip() and not exact:
         lines = task_lines(open_tasks)
         reading = read_reply(
             ai, mask_text(text, mask_emails=mask_emails), person.role, lines, linked, today
         )
     if reading is not None:
         named_task = known or reading.task_id
-        understood = _from_reading(reading, named_task or single, tasks, has_files)
+        understood = _from_reading(reading, named_task or single, tasks, has_files, thread_kind)
     else:
         named_task = known
         understood = _by_rules(text, known, single, tasks, has_files)

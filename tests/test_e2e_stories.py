@@ -224,7 +224,7 @@ def test_story1b_the_managers_note_without_prompt_assigns_too(mail, ai):
 # --- Story 2: "siap"; another Doer declines; the Manager reassigns -------------------------------
 
 
-@pytest.mark.parametrize("ai", [pytest.param("up", marks=xfail(C9)), "down"])
+@pytest.mark.parametrize("ai", AIS)
 def test_story2_accept_decline_and_reassign(mail, ai):
     ask = assigned(mail, ai)
     at(mail, 9, 40)
@@ -311,7 +311,6 @@ def test_story4_stuck_puts_it_on_hold_and_tells_owner_and_manager(mail, ai):
 # --- Story 5: "minta mundur ke Senin"; the Manager agrees -----------------------------------------
 
 
-@xfail(C9)
 def test_story5_extension_in_plain_words_and_the_managers_ok(mail):
     ask = accepted(mail, "up")
     sent = says(mail, C, ask, "minta mundur ke Senin", "up", intent="extension",
@@ -319,7 +318,7 @@ def test_story5_extension_in_plain_words_and_the_managers_ok(mail):
     assert "Minta G-0001 due 04 Dec 2026 → 07 Dec 2026" in answer(mail, sent).text
     assert "Asked the manager to move G-0001 to Mon 07 Dec 2026" in yes(mail, C, sent).text
     at(mail, 11, 30)
-    ok = says(mail, K, mail.last(K, "extension asked"), "ok setuju", "up")
+    ok = says(mail, K, mail.last(K, "extension asked"), "ok setuju", "up", intent="approve")
     yes(mail, K, ok)
     assert mail.task("G-0001").due_date == date(2026, 12, 7)
     assert mail.last(C, "extension approved").subject.startswith("[GRC] G-0001 – extension")
@@ -422,22 +421,21 @@ def test_story7_done_without_the_file_asks_for_it(mail, ai):
 # --- Story 8: the Reviewer approves, or returns with notes ----------------------------------------
 
 
-@xfail(C9)
 def test_story8_ok_approved_and_the_doer_is_told_to_submit(mail):
     review = in_review(mail, "up")
     at(mail, 15, 0)
-    sent = says(mail, J, review, "ok approved", "up")
+    sent = says(mail, J, review, "ok approved", "up", intent="approve")
     assert "In Review → Approved" in answer(mail, sent).text
     yes(mail, J, sent)
     assert mail.task("G-0001").status == "Approved"
     assert "submitted G-0001" in mail.last(C, "approved").text
 
 
-@xfail(C9)
 def test_story8_revisi_returns_it_with_notes(mail):
     review = in_review(mail, "up")
     at(mail, 15, 0)
-    sent = says(mail, J, review, "revisi, totalnya salah", "up")
+    sent = says(mail, J, review, "revisi, totalnya salah", "up", intent="return",
+                note="totalnya salah")  # fmt: skip
     assert "In Review → Returned" in answer(mail, sent).text
     yes(mail, J, sent)
     task = mail.task("G-0001")

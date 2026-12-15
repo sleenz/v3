@@ -153,7 +153,7 @@ def _review_email(mail: Mail) -> Received:
     return next(k for k in KINDS if k.name == "review_request").build(mail)
 
 
-@pytest.mark.parametrize("ai", [pytest.param("up", marks=xfail(C9)), "down"])
+@pytest.mark.parametrize("ai", ["up", "down"])
 @pytest.mark.parametrize(
     ("line", "preview"),
     [
@@ -172,7 +172,7 @@ def test_the_reviewers_verdict_in_the_review_thread(mail, ai, line, preview):
     assert preview in answers[0].text and "Reply YES" in answers[0].text
 
 
-@pytest.mark.parametrize("ai", [pytest.param("up", marks=xfail(C9)), "down"])
+@pytest.mark.parametrize("ai", ["up", "down"])
 def test_the_managers_extension_decision_in_its_thread(mail, ai):
     ask = accepted(mail)
     at(mail, DAY, 15, 0)

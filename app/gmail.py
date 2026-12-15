@@ -743,8 +743,9 @@ def _outbox_reply(
         return False
     task_id = outbox.thread_task(store, message.thread_id)
     person = _staff_sender(store, message)
+    kind = next((row.kind for row in outbox.by_thread(store, message.thread_id)), "")
     if person is not None and _understood_email(gmail, services, message, person, task_id,
-                                                sheet_url):  # fmt: skip
+                                                sheet_url, thread_kind=kind):  # fmt: skip
         return True
     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
     task = next((t for t in store.tasks() if t.id == task_id), None) if task_id else None
@@ -765,6 +766,7 @@ def _understood_email(
     task_id: str | None,
     sheet_url: str,
     new_email: bool = False,
+    thread_kind: str = "",
 ) -> bool:
     """Read a Staff member's email as an update (AI first, rules as fallback, section 22 C) and
     act on it: a change waits for YES, a read is answered at once. False: nothing understood,
@@ -783,6 +785,7 @@ def _understood_email(
     understood = replies.understand(
         text, person, mine, task_id, services.ai, config.ai_provider != "Off",
         config.mask_emails_for_ai, today, has_files=bool(_real_files(message)),
+        thread_kind=thread_kind,
     )  # fmt: skip
     kind, command = understood.kind, understood.command
     if kind in ("nothing", "request"):

@@ -106,7 +106,7 @@ def in_review(mail: Mail) -> Received:
 
 
 def by_rules(mail: Mail, person: Person, original: Received, line: str) -> Stored:
-    """A Reviewer's or Manager's command, sent while Gemini is down: with Gemini working such a
+    """A Reviewer's or Manager's command, sent while Gemini is down: before the C9 fix such a
     command in a bot thread gets no answer on the live code (bug C9), so builders that need the
     step to happen take it through the rules."""
     mail.ai.down()
