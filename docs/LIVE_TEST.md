@@ -14,7 +14,7 @@ the Cloud console; no terminal. All test text below is fake.
 | # | Send this | Expected within 10 min |
 |---|-----------|------------------------|
 | 1 | Subject `Permintaan data Manpower Planning`. Body: `Mohon dikirimkan Form MPP dan PPT Joint Planning Session paling lambat Jumat 13 November 2026. Terima kasih.` | New `Proposed` row in Master: English title, due date 2026-11-13, proposed owner filled. The sender gets an acknowledgement reply in the thread. The email gets `GRC/Logged`, is read and archived. |
-| 2 | Reply to the acknowledgement from test 1: `Mohon tambahkan juga data intern.` | **No** new row. The test 1 row's `Notes` gets the reply text. The reply gets `GRC/Reply`. |
+| 2 | Reply to the acknowledgement from test 1: `Mohon tambahkan juga data intern.` | **No** new row. The test 1 row's `Notes` gets the reply text (without the signature). A sender who is in Staff gets a hint naming the task (DESIGN section 30); someone outside Staff gets no answer. The reply gets `GRC/Reply`. |
 | 3 | Forward any email that has a PDF attached, with the note `Tolong dicek ya` above the forward. | New `Proposed` row. `Files` reads `In the original email in the GRC bot mailbox: <file name>`. `Notes` holds `Tolong dicek ya`. |
 | 3b | Body only `Mohon ditindaklanjuti, detail terlampir.` with a typed PDF letter attached that states a deadline (e.g. `paling lambat 20 November 2026`). | New `Proposed` row whose title, deliverables and due date come from the PDF, flagged `Deadline from attachment - check`. (Config `AI reads PDFs` blank or `Yes`.) |
 | 4 | From an address **not** in `Allowed senders` (e.g. a personal Gmail), any request. | No row, no reply. The email is marked read and labelled `GRC/Ignored`. |
@@ -194,3 +194,39 @@ You need the Manager (M) and two staff members (S1, S2).
 | T4 | From S2: `done G-…` with a file. | "only <S1> can do that". Nothing changes. |
 | T5 | From M: `assign G-… to <S2> and <S1>`, then `YES`. | Doer S2, Support S1. |
 | T6 | On the due date, at 14:00. | The due-today reminder reaches S1 and S2. |
+
+## Day-to-day stories (DESIGN section 30)
+
+The twelve stories the end-to-end tests run (`tests/test_e2e_stories.py`), as a checklist for the
+real mailbox. Use the **DEV sheet** and test accounts. People are named by role: **Manager**,
+**Doer**, **Doer 2**, **Third** (takes over a declined task), **Reviewer**, **Support**. Every
+reply below is a Gmail **Reply** to the email named (keep the subject), unless it says "new
+email". Wait for the push (seconds) or force-run `grc-gmail`; for emails sent by the change job
+(assignments) wait up to 2 minutes or force-run `grc-changes`. Between 10:00 and 19:00 HK on a
+working day.
+
+**With Gemini off.** Repeat the stories on the DEV sheet with Config `AI provider` = `Off`.
+Plain-word replies must then get a hint naming the task (never silence, never a new task), and
+the fixed command in brackets must work.
+
+| # | Who, from which account | Sends | Expected reply | Expected Sheet change | Pass / Fail |
+|---|---|---|---|---|---|
+| 1 | Manager, own account | Forward any request with a file to the bot, first line `PROMPT: assign this to <Doer>, reviewer <Reviewer>, deadline 3 days` | "Logged as G-xxxx …", "Assigned to <Doer> …". Then the Doer gets "[GRC] G-xxxx – … – reply YES or NO" with the request's file (no signature logo), the Doer's supervisor in Cc | New row: Doer, Reviewer, Due = today + 3 days, Status `Proposed`, Acceptance `Pending` → `Asked` | |
+| 1b | Manager | The same, but the first line is plain words: `Please assign this to <Doer>, reviewer <Reviewer>, deadline 3 days.` | As 1 | As 1, flagged "Assigned from the sender's note above the forward (no PROMPT:) - check" | |
+| 2 | Doer; Doer 2; Manager | Doer replies `siap` to the YES / NO email. Manager assigns a second request to Doer 2 (as 1); Doer 2 replies `No, I'm on leave until next week.` Manager replies `assign G-yyyy to <Third>` to the "declined" email, then `YES` | Doer: "Thanks, G-xxxx is yours and In Progress…". Doer 2: "Declined G-yyyy. The manager is told…". Manager gets "[GRC] G-yyyy – declined …" with the reason; after his YES: "G-yyyy goes to <Third>…"; Third gets the YES / NO email with the file | G-xxxx `In Progress`, Acceptance `Accepted`. G-yyyy Acceptance `Declined`, then Doer `<Third>`, Acceptance `Asked` | |
+| 3 | Doer | Reply to the assignment: `udah 50% tinggal formatting`, then `YES` [Gemini off: `G-xxxx 50`] | "Reply YES to confirm… Progress G-xxxx: 0% → 50%", then "G-xxxx progress 50%." | Progress 50% only after YES; ProgressLog and AuditLog rows | |
+| 4 | Doer | `stuck nunggu data finance`, then `YES` | Preview "… In Progress → On Hold (terhambat): nunggu data finance"; then "G-xxxx is On Hold … The owner and the manager are told." Owner and Manager get "[GRC] G-xxxx – blocked …" with the reason | Status `On Hold` | |
+| 5 | Doer; Manager | Doer: `minta mundur ke Senin` (a date after the due date), `YES`. Manager replies `ok setuju` to "[GRC] G-xxxx – extension asked …", then `YES` [Gemini off: `extension G-xxxx 7 Dec 2026`; `approve extension G-xxxx`] | Doer: "Asked the manager to move G-xxxx to …". Manager: a preview, then the change. Doer gets "[GRC] G-xxxx – extension approved …" | Due date changes only after the Manager's YES | |
+| 6 | Doer | Reply to the assignment, attach a file: `I'm done, here's the file, please ask <Manager> for review`, then `YES` [Gemini off: the same words must still work] | "Kirim G-xxxx untuk review ke <Reviewer> – Status … → In Review (file: <name>)", then "G-xxxx sent to <Reviewer> for review." The Reviewer gets "[GRC] G-xxxx – review requested …" with **that file only** | Status `In Review`, `Review file` = the file. **No new task** | |
+| 7 | Doer | Reply `sudah selesai, tolong dicek` with **no** file | "Which file should the reviewer check? Reply with the file attached…". Nothing to the Reviewer | No change | |
+| 8 | Reviewer | Reply to "review requested": `ok approved`, then `YES` [Gemini off: `approve G-xxxx`]. Second run: `revisi, totalnya salah`, then `YES` [Gemini off: `return G-xxxx totalnya salah`] | Approve: preview "In Review → Approved"; the Doer gets "[GRC] G-xxxx – approved …" with "submitted G-xxxx <how and when>". Return: the Doer gets "returned for changes" with "Review notes: totalnya salah"; next morning's reminder lists G-xxxx | `Approved`; or `Returned` with Review notes | |
+| 9 | Doer | Reply to the "approved" email: `udah dikirim ke OJK tadi jam 3 via email`, then `YES` [Gemini off: `submitted G-xxxx email ke OJK hari ini 15:00`] | "G-xxxx is Done: submitted by email on … 15:00 …". Manager and Owner get "[GRC] G-xxxx – submitted …" with How and When | Status `Done` | |
+| 10 | Support (set in `Support`) | New email `G-xxxx 60`, then `YES`; then new email `review G-xxxx` with a file | Progress: preview, then "G-xxxx progress 60%." Review: "…only <Doer> can do that…" (today this comes after a preview and YES: known P2, C13) | Progress 60%; status unchanged | |
+| 11 | Doer and Owner | Reply `ok thanks` / `noted` to the assignment | No answer | Notes gets the words; nothing else; no new task | |
+| 12 | Doer | Reply to a **Done** task's old assignment email: `Can we revise the November numbers?` | A hint naming the task: "I couldn't tell what to change on G-xxxx…" | No change; no new task | |
+
+**Also check:** a `YES` sent as a new email, or in another task's thread, gets "Nothing is waiting
+for your YES or NO in this email…" and logs nothing. With two previews open in two threads, each
+`YES` saves its own. After a day with Gemini failing, the Manager's 10:15 summary starts with
+"ALERT: Gemini (AI) is failing".
+

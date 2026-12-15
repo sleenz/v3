@@ -725,24 +725,29 @@ def test_a_failed_whatsapp_ask_does_not_stop_the_email_or_lose_the_answer_by_ema
 # --- 8. interaction with other features ---------------------------------------------------------
 
 
-def test_a_progress_reply_in_the_assignment_thread_gets_the_hint_and_changes_nothing():
+def test_a_progress_reply_in_the_assignment_thread_accepts_on_the_one_yes():
+    """Decided 15 Dec 2026 (C11): the Doer's update before answering is their YES."""
     services, gmail = setup()
     task, thread = emailed(services, gmail)
     reply(gmail, thread, "70%")
     process_inbox(gmail, services)
     saved = now(services, task.id)
     assert (saved.status, saved.acceptance, saved.progress) == ("Proposed", "Asked", task.progress)
-    assert "Reply YES to accept" in gmail.replies[-1][1].text
-
-
-def test_a_progress_command_before_answering_is_refused_then_yes_still_works():
-    services, gmail = setup()
-    task, thread = emailed(services, gmail)
-    result = run(services, gmail, "Staff P", Command("progress", task.id, "50"))
-    assert not result.changed
-    reply(gmail, thread, "Yes")
+    preview = gmail.replies[-1][1].text
+    assert "Progress" in preview and f"Your YES also accepts {task.id}" in preview
+    reply(gmail, thread, "YES")
     process_inbox(gmail, services)
-    assert now(services, task.id).status == "In Progress"
+    saved = now(services, task.id)
+    assert (saved.status, saved.acceptance, saved.progress) == ("In Progress", "Accepted", "0.7")
+
+
+def test_a_progress_command_before_answering_accepts_and_saves():
+    services, gmail = setup()
+    task, _ = emailed(services, gmail)
+    result = run(services, gmail, "Staff P", Command("progress", task.id, "50"))
+    assert result.changed and result.reply.startswith(f"{task.id} is accepted and In Progress.")
+    saved = now(services, task.id)
+    assert (saved.status, saved.acceptance, saved.progress) == ("In Progress", "Accepted", "0.5")
 
 
 def test_the_manager_approving_in_the_sheet_while_pending_sends_one_plain_email():

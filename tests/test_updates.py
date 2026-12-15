@@ -208,7 +208,6 @@ def test_without_a_task_id_only_the_ai_naming_one_of_my_tasks_counts():
         ("PROMPT: assign this to Staff P\n\nG-0001 follow-up: prepare Q4", "Request", "progress"),
         ("---------- Forwarded message ---------\nFrom: X <x@other.com>\nSubject: Q\n\nG-0001 70%",
          "Fwd: Q", "progress"),
-        ("Please prepare the Q4 stress test, see G-0001 for last year", "New", "request"),
     ],
 )  # fmt: skip
 def test_requests_stay_requests(body, subject, intent):

@@ -145,6 +145,24 @@ def wants_assignment(prompt: str) -> bool:
     return _ASSIGN_WORD.search(prompt) is not None
 
 
+NOTE_PROMPT_FLAG = "Assigned from the sender's note above the forward (no PROMPT:) - check"
+
+
+def note_as_prompt(note: str) -> str:
+    """The sender's own note above a forward, read as their PROMPT when it asks for an
+    assignment ("Please assign this to Selina, reviewer Stesya, deadline 3 days"); decided
+    15 Dec 2026 (C7). Only its first paragraph: the signature below names the sender, who must
+    not be read as the person to assign. "" when the note does not ask for an assignment."""
+    lines: list[str] = []
+    for line in (note or "").replace("\r\n", "\n").split("\n"):
+        if line.strip():
+            lines.append(line.strip())
+        elif lines:
+            break
+    first = " ".join(lines)
+    return first if first and len(first) <= 400 and wants_assignment(first) else ""
+
+
 def without_reviewer(prompt: str) -> str:
     """The PROMPT with "reviewer <name>" taken out, so that name is not read as the owner."""
     return _REVIEWER.sub(" ", prompt)

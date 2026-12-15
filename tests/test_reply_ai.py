@@ -118,7 +118,7 @@ def test_the_prompt_has_at_least_ten_examples_and_every_intent():
         ("kapan deadline {first}?", None, {"intent": "question", "task_id": "{first}"},
          "question", None),
         ("please send {second} for review", None, {"intent": "review", "task_id": "{second}"},
-         "change", ("review", "")),
+         "ask", None),  # no file attached: the bot asks for it first (C12)
         ("the manpower one is about 30% done", None,
          {"intent": "progress", "progress": 30, "task_id": "{second}", "confidence": 0.75},
          "change", ("progress", "30")),
@@ -204,7 +204,7 @@ def test_the_ai_sees_masked_text_only(caplog):
                    ai, True, False, MONDAY)  # fmt: skip
     assert "9123 4567" not in ai.reply_calls[0] and "[phone]" in ai.reply_calls[0]
     records = [r for r in caplog.records if r.getMessage() == "ai_reply_call"]
-    assert records and records[0].prompt_version == "reply_v2"
+    assert records and records[0].prompt_version == "reply_v3"
     assert records[0].confidence == 0.9 and records[0].fallback is False
     formatted = "".join(JsonFormatter().format(r) for r in caplog.records)
     assert "call me" not in formatted and "9123" not in formatted

@@ -43,6 +43,7 @@ class Understanding:
     step: str = ""  # for kind "ask": the question to start (blocked_reason, extension_date, …)
     ai_text: str = ""
     guessed: bool = False  # the task is only the person's one open task (nothing named it)
+    ai_error: str = ""  # the AI failed on this message (C5 alert)
 
 
 @dataclass
@@ -89,7 +90,11 @@ def task_lines(tasks: list[Task]) -> list[TaskLine]:
 
 
 def _from_reading(
-    reading: ReplyReading, task_id: str | None, tasks: dict[str, Task], has_files: bool
+    reading: ReplyReading,
+    task_id: str | None,
+    tasks: dict[str, Task],
+    has_files: bool,
+    thread_kind: str = "",
 ) -> Understanding:
     intent = reading.intent
     via: Literal["ai"] = "ai"
@@ -120,6 +125,8 @@ def _from_reading(
             return Understanding("ask", task_id=task_id, via=via, step="done_proof")
         command = Command("done", task_id)
     elif intent == "review":
+        if not has_files and not (task and task.link.strip()):  # C12: ask for the file first
+            return Understanding("ask", task_id=task_id, via=via, step="review_file")
         command = Command("review", task_id)
     elif intent == "submitted":  # section 28: how and when, as typed
         if not readable_submission(note):
@@ -128,9 +135,23 @@ def _from_reading(
     elif intent == "snooze":
         when = reading.requested_date.isoformat() if reading.requested_date else ""
         command = Command("snooze", task_id, when)
+    elif intent in ("approve", "return"):  # a Reviewer's verdict, or a Manager's decision (C9)
+        if thread_kind == "extension_requested":
+            command = Command("extension_ok" if intent == "approve" else "extension_no", task_id)
+        elif intent == "approve":
+            command = Command("approve", task_id)
+        else:
+            command = Command("return", task_id, note)
     else:  # note
         command = Command("note", task_id, note)
     return Understanding("change", command, task_id, via, ai_text=reading.reply_to_user)
+
+
+# Commands the reply reader has no intent for: always read by the rules (C9).
+RULES_ONLY = frozenset({
+    "approve", "return", "extension_ok", "extension_no", "assign", "accept", "decline", "undo",
+    "pause", "resume", "mine", "today", "week", "all", "recurring", "files", "status",
+})  # fmt: skip
 
 
 def understand(
@@ -143,25 +164,39 @@ def understand(
     mask_emails: bool,
     today: date,
     has_files: bool = False,
+    thread_kind: str = "",
 ) -> Understanding:
-    """One typed message → what to do. Never writes anything."""
+    """One typed message → what to do. Never writes anything.
+
+    A fixed command (section 19) with its task ID ("approve G-0012", "review G-0012"), or one the
+    AI has no intent for ("approve", "assign G-0012 to …", "approve extension"), is read by the
+    rules and never sent to the AI: it works the same with Gemini up or down, and the AI cannot
+    read it as something else (C9). Everything else goes to the AI first, the rules as fallback.
+    `thread_kind` is the kind of bot email the message answers (`_outbox`), so "ok setuju" to an
+    "extension asked" email approves the extension."""
     tasks = {t.id: t for t in open_tasks}
     single = open_tasks[0].id if len(open_tasks) == 1 else None
     named = task_id_in(text)
     known = linked or named  # mapping order: replied-to message, then an ID in the text
     reading = None
-    if ai_on and text.strip():
+    typed = parse_command(text, has_context=(known or single) is not None)
+    exact = typed is not None and (typed.task_id is not None or typed.name in RULES_ONLY)
+    if ai_on and text.strip() and not exact:
         lines = task_lines(open_tasks)
         reading = read_reply(
             ai, mask_text(text, mask_emails=mask_emails), person.role, lines, linked, today
         )
     if reading is not None:
         named_task = known or reading.task_id
-        understood = _from_reading(reading, named_task or single, tasks, has_files)
+        understood = _from_reading(reading, named_task or single, tasks, has_files, thread_kind)
     else:
         named_task = known
         understood = _by_rules(text, known, single, tasks, has_files)
     understood.guessed = named_task is None and understood.task_id is not None
+    if ai_on and text.strip() and not exact and reading is None:  # the reader ran and failed
+        from app import ai_health
+
+        understood.ai_error = ai_health.last_error()
     return understood
 
 
@@ -169,6 +204,36 @@ def readable_submission(text: str) -> bool:
     from app import clock, submission
 
     return bool(text.strip()) and submission.read(text, clock.now()) is not None
+
+
+_REVIEW_WORDS = re.compile(
+    r"\b(?:review|reviu|direview|di-review|for (?:your )?review|please (?:review|check)|"
+    r"minta (?:di)?(?:review|cek|periksa)|tolong (?:di)?(?:review|cek|periksa))\b",
+    re.IGNORECASE,
+)
+_DONE_WORDS = re.compile(
+    r"\b(?:i'?m done|i am done|done|finished|completed|selesai|beres|kelar)\b", re.IGNORECASE
+)
+
+
+def _by_phrase(
+    text: str, known: str | None, tasks: dict[str, Task], has_files: bool
+) -> Understanding | None:
+    """Plain words the commands do not cover, for a task already known from its thread or an ID
+    (C4): "please review" / "minta review" / "tolong dicek", or "I'm done" / "sudah selesai" with
+    a file attached, is the review command (shown before → after, saved on YES). After approval
+    the next step is the submission report, so "done" then asks how it was submitted."""
+    if known is None:
+        return None
+    asks_review = bool(_REVIEW_WORDS.search(text))
+    if not asks_review and not (has_files and _DONE_WORDS.search(text)):
+        return None
+    task = tasks.get(known)
+    if task is not None and task.status == "Approved" and not asks_review:
+        return Understanding("ask", task_id=known, step="submit_how")
+    if not has_files and not (task and task.link.strip()):  # C12: ask for the file first
+        return Understanding("ask", task_id=known, step="review_file")
+    return Understanding("change", Command("review", known), known)
 
 
 def _by_rules(
@@ -183,7 +248,7 @@ def _by_rules(
     if command is None and _HALF.match(plain) and context:
         command = Command("progress", None, "50")
     if command is None:
-        return Understanding("nothing", task_id=known)
+        return _by_phrase(text, known, tasks, has_files) or Understanding("nothing", task_id=known)
     if command.name in ("mine", "today", "week", "all", "recurring", "files", "pause", "resume",
                         "status"):  # fmt: skip
         return Understanding("now", command, command.task_id or known)
@@ -218,7 +283,9 @@ def _date_text(value: str) -> str:
         return value
 
 
-def describe(command: Command, task: Task | None, files: list[str] | None = None) -> str:
+def describe(
+    command: Command, task: Task | None, files: list[str] | None = None, reviewer: str = ""
+) -> str:
     """The change in one line, for "Benar?" / "Reply YES to confirm". With the task known it
     shows what the Sheet holds now and what it becomes (section 24): "Progress G-0012: 40% →
     70%", "Status G-0012: In Progress → On Hold"."""
@@ -245,7 +312,8 @@ def describe(command: Command, task: Task | None, files: list[str] | None = None
         before = f"due {_due_text(task.due_date)} → " if task is not None else "mundur ke "
         return f"Minta {tid} {before}{_date_text(value)} (manager yang memutuskan)"
     if command.name == "review":
-        return f"Kirim {tid} untuk review – {moved('In Review')}{with_files}"
+        to = f" ke {reviewer}" if reviewer else ""  # who gets it, before the YES
+        return f"Kirim {tid} untuk review{to} – {moved('In Review')}{with_files}"
     if command.name == "done":
         return f"{tid} selesai – {moved('Done')}{with_files}"
     if command.name == "sheet_edit":  # section 29: the cells, before → after
@@ -307,15 +375,15 @@ def _rows(store: SheetStore) -> list[Conversation]:
 def propose(
     store: SheetStore, person: str, channel: Channel, pending: Pending, now: datetime
 ) -> bool:
-    """Keep the change until Ya/YES (one open question per person). False: no tab to keep it.
+    """Keep the change until Ya/YES. False: no tab to keep it. One open question per email
+    thread (C17: a second change asked in another thread keeps the first open, and each YES
+    confirms its own); on WhatsApp, one per person.
     A submission keeps the moment it was read as, so YES writes what was shown (QA6-B6)."""
     if pending.name == "submitted":
         from app import submission
 
         pending.value = submission.freeze(pending.value, now)
-    rows = [
-        r for r in _rows(store) if r.person.casefold() != person.casefold() and r.expires_at > now
-    ]
+    rows = [r for r in _rows(store) if r.expires_at > now and not _replaced(r, person, pending)]
     rows.append(
         Conversation(
             person=person,
@@ -334,47 +402,78 @@ def propose(
     return True
 
 
+def _thread(row: Conversation) -> str:
+    try:
+        return Pending.load(row.value).thread_id
+    except Exception:  # an unreadable row belongs to no thread
+        return ""
+
+
+def _replaced(row: Conversation, person: str, pending: Pending) -> bool:
+    """A new question replaces the person's open ones, except email questions asked in other
+    threads (C17)."""
+    if row.person.casefold() != person.casefold():
+        return False
+    if pending.thread_id and row.channel == "Email" and row.pending_action == "confirm":
+        return _thread(row) == pending.thread_id
+    return True
+
+
+def _mine(row: Conversation, person: str, channel: Channel | None, thread_id: str | None) -> bool:
+    return (
+        row.person.casefold() == person.casefold()
+        and (channel is None or row.channel == channel)
+        and row.pending_action == "confirm"
+        and (thread_id is None or _thread(row) == thread_id)
+    )
+
+
 def pending_confirm(
-    store: SheetStore, person: str, channel: Channel, now: datetime
+    store: SheetStore,
+    person: str,
+    channel: Channel,
+    now: datetime,
+    thread_id: str | None = None,
 ) -> Conversation | None:
-    """The person's open confirmation on this channel (not removed)."""
+    """The person's open confirmation on this channel; with `thread_id`, the one asked in that
+    email thread (C17)."""
     return next(
-        (
-            r
-            for r in _rows(store)
-            if r.person.casefold() == person.casefold()
-            and r.channel == channel
-            and r.pending_action == "confirm"
-            and r.expires_at > now
-        ),
+        (r for r in _rows(store) if _mine(r, person, channel, thread_id) and r.expires_at > now),
         None,
     )
 
 
 def expired_confirm(
-    store: SheetStore, person: str, channel: Channel, now: datetime
+    store: SheetStore,
+    person: str,
+    channel: Channel,
+    now: datetime,
+    thread_id: str | None = None,
 ) -> Conversation | None:
-    """The person's confirmation on this channel that ran out in the last day (QA-B2)."""
+    """The person's confirmation on this channel (in that thread) that ran out in the last day
+    (QA-B2)."""
     return next(
         (
             r
             for r in _rows(store)
-            if r.person.casefold() == person.casefold()
-            and r.channel == channel
-            and r.pending_action == "confirm"
+            if _mine(r, person, channel, thread_id)
             and now - timedelta(days=1) < r.expires_at <= now
         ),
         None,
     )
 
 
-def drop_confirm(store: SheetStore, person: str) -> None:
+def open_confirms(
+    store: SheetStore, person: str, channel: Channel, now: datetime
+) -> list[Conversation]:
+    """Every question still waiting for this person's YES on this channel (any thread)."""
+    return [r for r in _rows(store) if _mine(r, person, channel, None) and r.expires_at > now]
+
+
+def drop_confirm(store: SheetStore, person: str, thread_id: str | None = None) -> None:
+    """Drop the person's open question(s); with `thread_id`, only the one in that thread."""
     rows = _rows(store)
-    keep = [
-        r
-        for r in rows
-        if not (r.person.casefold() == person.casefold() and r.pending_action == "confirm")
-    ]
+    keep = [r for r in rows if not _mine(r, person, None, thread_id)]
     if len(keep) != len(rows):
         store.rewrite_service(CONVERSATIONS, keep)
 

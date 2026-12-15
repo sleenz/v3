@@ -25,8 +25,8 @@ from app.extract.ai import AIProvider, NotConfigured, NullProvider, _executor
 
 logger = logging.getLogger("grc.reply")
 
-PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "reply_v2.md"
-PROMPT_VERSION = "reply_v2"  # v2: `submitted` (section 28)
+PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "reply_v3.md"
+PROMPT_VERSION = "reply_v3"  # v2: `submitted` (section 28); v3: `approve`, `return` (C9)
 TIMEOUT_SECONDS = 8.0
 TRIES = 2  # one retry
 MIN_CONFIDENCE = 0.6
@@ -34,7 +34,7 @@ MAX_MESSAGE_CHARS = 2000
 
 Intent = Literal[
     "progress", "blocked", "extension", "review", "done", "snooze", "note", "question", "list",
-    "help", "request", "unknown", "submitted",
+    "help", "request", "unknown", "submitted", "approve", "return",
 ]  # fmt: skip
 
 
@@ -124,7 +124,10 @@ def read_reply(
 ) -> ReplyReading | None:
     """The AI's reading, or None when the caller must fall back to the rules: AI off, a failure
     or timeout (after one retry), invalid JSON, or confidence under 0.6. Never raises."""
+    from app import ai_health
+
     reader = getattr(provider, "read_reply", None)
+    ai_health.note_error("")
     if isinstance(provider, NullProvider) or reader is None:
         return None
     prompt = build_prompt(masked_text, role, tasks, linked, today)
@@ -160,6 +163,7 @@ def read_reply(
         )
         if reading is not None:
             return reading if confident else None
+        ai_health.note_error(error_type or "EmptyAnswer")  # a failure, not low confidence (C5)
         if error_type in ("NotConfigured", "InvalidResponse"):
             return None  # a retry would not help
     return None
