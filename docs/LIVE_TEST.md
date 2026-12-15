@@ -230,3 +230,22 @@ for your YES or NO in this email…" and logs nothing. With two previews open in
 `YES` saves its own. After a day with Gemini failing, the Manager's 10:15 summary starts with
 "ALERT: Gemini (AI) is failing".
 
+## Follow-ups (DESIGN section 31)
+
+**Before:** set Config `Allowed senders` to the three addresses that may send requests (GH GRC,
+VP Finance and Risk, VP ICC) and, if you like, `Who may send requests` to their titles. Leave
+`Confirm window (minutes)` blank.
+
+| # | Who, from which account | Sends | Expected | Pass / Fail |
+|---|---|---|---|---|
+| F1 | A Staff member who is **not** in Allowed senders | Reply `G-xxxx 50` to their assignment email | The progress preview, as usual (not ignored) | |
+| F2 | The same person | A new email with a request | "Only GH GRC, VP Finance and Risk and VP ICC may send new requests…"; **no** new row | |
+| F3 | VP Finance and Risk (or VP ICC) | A new email with a request | "Logged as G-xxxx …", a new `Proposed` row | |
+| F4 | A personal address **not** in Staff and not allowed | A request | No reply, no row, label `GRC/Ignored` | |
+| F5 | A Staff member from another address listed in their Staff `Other emails` | Reply `G-xxxx 50` to their assignment | The progress preview: treated as the same person | |
+| F6 | Anyone in Staff | Reply to any update with `G-xxxx 60` | The preview ends "This waits until <next working day> 19:00." | |
+| F7 | The same person, after that time (next day, after 19:00) | Reply `YES` to that preview, twice | Both times: "That question expired (…), so nothing changed on G-xxxx. Send it again if you still want it." | |
+| F8 | Doer | `review G-xxxx` with a file; let the preview expire; then reply `review G-xxxx` with **no** file and `YES` | The late answer says "Reply review G-xxxx to send the same file again"; the new preview shows "(file: <the same file>)"; the reviewer gets it | |
+| F9 | Doer with WhatsApp | Tap "Lihat file" on a task in WhatsApp | The email's subject is "[GRC] G-xxxx – files"; replying to it with unclear text gets the hint naming G-xxxx (no "reply NEW") | |
+| F10 | — (Cloud console) | Force-run `grc-recurring` | Its answer has `outbox_pruned`; `_outbox` keeps only rows from the last 90 days | |
+
