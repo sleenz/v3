@@ -368,7 +368,7 @@ def _finish(ctx: Any, person: StaffMember, message: Any, command: Command,
         from app.models import OutgoingEmail
         from app.notify import with_files
 
-        subject = f"[GRC] Files for {result.task_id}"
+        subject = f"[GRC] {result.task_id} – files"  # the task tag, as every bot email
         email = OutgoingEmail(
             to=[person.email.strip()], subject=subject, text=reply, html=f"<p>{reply}</p>"
         )

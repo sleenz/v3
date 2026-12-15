@@ -345,3 +345,60 @@ def test_the_daily_job_keeps_ninety_days_of_outbox(mail):
     assert response.status_code == 200 and response.json()["outbox_pruned"] >= 1
     kept = [r["Message ID"] for r in mail.outbox()]
     assert "recent" in kept and "old" not in kept
+
+
+# --- 6. The WhatsApp "files" email carries the task tag ----------------------------------------
+
+
+def _files_email_from_whatsapp(mail: Mail):
+    """Staff P taps "Lihat file" on WhatsApp; the bot emails the files (wa_ui._finish)."""
+    from app import clock
+    from app.whatsapp import WaContext, WAMessage, handle_message
+    from tests.fakes import FakeQueue, FakeWhatsApp
+
+    accepted(mail)
+    staff = mail.backend.tabs["Staff"]
+    staff[0].append("WhatsApp opt-in")
+    for row in staff[1:]:
+        row += [""] * (len(staff[0]) - 1 - len(row))
+        row.append("Yes")
+    mail.store.load()
+    at(mail, DAY, 14, 0)
+    ctx = WaContext(services=mail.runtime.services(), wa=FakeWhatsApp(), queue=FakeQueue(),
+                    gmail=mail.gmail)  # fmt: skip
+    tap = WAMessage(id="wamid.1", sender="85255500016", received_at=clock.now(), kind="tap",
+                    tap="files:G-0001")  # fmt: skip
+    before = len(mail.inbox(P))
+    handle_message(tap, ctx)
+    mail._deliver_outgoing()
+    [email] = mail.inbox(P)[before:]  # exactly the email the tap sent
+    return email
+
+
+@pytest.fixture
+def open_mail(monkeypatch):
+    """Config as the test fixtures: everyone @example.com may send requests (Staff P too)."""
+    world = Mail(monkeypatch)
+    yield world
+    world.close()
+
+
+def test_the_whatsapp_files_email_carries_the_task_tag(open_mail):
+    mail = open_mail
+    from app.gmail import _TASK_SUBJECT
+
+    email = _files_email_from_whatsapp(mail)
+    assert email.subject == "[GRC] G-0001 – files"
+    assert _TASK_SUBJECT.search(email.subject).group(1) == "G-0001"
+    assert "Template Data.xlsx" in email.file_names
+
+
+def test_a_reply_to_the_whatsapp_files_email_is_about_its_task(open_mail):
+    mail = open_mail
+    email = _files_email_from_whatsapp(mail)
+    mail.later(5)
+    note = mail.reply(P, email, "Hmm, the figures on page 3 look different from last month.")
+    mail.run("backup")
+    hint = mail.replies_to(note)[-1].text
+    assert "I couldn't tell what to change on G-0001" in hint
+    assert "reply NEW" not in hint  # a reply to the task's own email, not a new email
