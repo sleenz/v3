@@ -20,7 +20,8 @@ Expected-to-fail cases name their bug; they fail on the live code and pass once 
     C9  with Gemini working, a Reviewer's or Manager's command in a bot thread is filed in Notes
     C10 an unclear reply to a reminder listing several tasks gets a help text naming none of them
     C11 an update to a task the Doer has not accepted yet is previewed, then refused at YES with
-        "waiting for the manager's approval" (it waits for the Doer's own YES)
+        "waiting for the manager's approval". Decided 15 Dec 2026: the Doer's update accepts the
+        task (Acceptance Accepted, In Progress) and the update is saved, on the one YES.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ def xfail(bug: str) -> pytest.MarkDecorator:
 C1 = "C1 a reply the bot cannot read, in its task's thread, is filed in Notes with no answer"
 C3 = "C3 an email about a task that the bot cannot read becomes a new task"
 C9 = "C9 with Gemini working, a Reviewer's or Manager's command in a bot thread gets no answer"
-C11 = "C11 an update to an unaccepted task is previewed, then refused with the wrong reason"
+C11 = "C11 the Doer's update to a task they have not accepted does not accept it"
 
 
 def _unclear_marks(kind: Kind, shape: str, role: str) -> list:
@@ -114,9 +115,7 @@ def test_a_reply_the_bot_cannot_read_gets_a_hint_naming_its_task(mail, kind, sha
 
 
 def _understood_marks(kind: Kind, shape: str) -> list:
-    if kind.name in UNACCEPTED and not (kind.name in PENDING and shape == "thread"):
-        return [xfail(C11)]
-    return []
+    return [xfail(C11)] if kind.name in UNACCEPTED else []
 
 
 @pytest.mark.parametrize("ai", ["up", "down"])
@@ -139,13 +138,12 @@ def test_an_update_in_any_shape_reaches_its_task(mail, kind, shape, ai):
     mail.run("backup")
     [answer] = mail.replies_to(sent)
     assert state(mail) == before  # nothing before YES
-    if kind.name in UNACCEPTED:  # not accepted yet: asked to accept first, nothing to confirm
-        assert f"Reply YES to accept {kind.task}" in answer.text, answer.text
-        return
     assert f"Progress {kind.task}: 0% → 70%" in answer.text and other not in answer.text
     confirm(mail, P, sent)
     after = state(mail)
     assert after[kind.task][1] == "0.7" and after[other] == before[other]
+    if kind.name in UNACCEPTED:  # the Doer's update is their YES to the assignment (C11)
+        assert (after[kind.task][0], after[kind.task][5]) == ("In Progress", "Accepted")
 
 
 # --- C9: the Reviewer's and the Manager's commands in their own thread ----------------------------
