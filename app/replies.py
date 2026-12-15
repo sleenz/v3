@@ -458,6 +458,13 @@ def expired_confirm(
     )
 
 
+def open_confirms(
+    store: SheetStore, person: str, channel: Channel, now: datetime
+) -> list[Conversation]:
+    """Every question still waiting for this person's YES on this channel (any thread)."""
+    return [r for r in _rows(store) if _mine(r, person, channel, None) and r.expires_at > now]
+
+
 def drop_confirm(store: SheetStore, person: str, thread_id: str | None = None) -> None:
     """Drop the person's open question(s); with `thread_id`, only the one in that thread."""
     rows = _rows(store)

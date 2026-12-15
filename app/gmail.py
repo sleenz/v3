@@ -764,7 +764,9 @@ def _email_confirmation(
     first = next((line for line in strip_noise(message.body_text).splitlines() if line.strip()), "")
     convo = replies.pending_confirm(store, person.name, "Email", clock.now(), message.thread_id)
     if convo is None:  # nothing asked in this thread (C17: other threads keep their own)
-        return _late_answer(gmail, services, message, person, first)
+        return _late_answer(gmail, services, message, person, first) or _stray_answer(
+            gmail, services, message, person, first
+        )
     pending = replies.Pending.load(convo.value)
     if pending.thread_id and message.thread_id != pending.thread_id:
         return False  # an answer counts only in the thread that asked (a forged sender: QA6-C1)
@@ -856,6 +858,35 @@ def _late_answer(
     _thread_reply(gmail, store, message, text, person.name, pending.task_id or "", "command")
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
     logger.info("email_confirm_late", extra={"kind": pending.name})
+    return True
+
+
+_NOT_AN_ANSWER = frozenset({"ok", "oke", "okay", "okey"})  # alone, "ok" only acknowledges
+
+
+def _stray_answer(
+    gmail: GmailClient, services: Services, message: GmailMessage, person: Any, first: str
+) -> bool:
+    """A YES or NO with no question open in its thread (C18): never a new task and never
+    silent. It says so, and names the questions still open in other threads. False: not a
+    plain YES / NO ("ok thanks" is an acknowledgement, handled as one)."""
+    from app import replies
+
+    words = re.findall(r"[a-z]+", first.lower())
+    if not words or words[0] in _NOT_AN_ANSWER:
+        return False
+    if not (replies.is_yes(first) or replies.is_no(first)):
+        return False
+    store = services.store
+    waiting = replies.open_confirms(store, person.name, "Email", clock.now())
+    ids = list(dict.fromkeys(r.task_id for r in waiting if r.task_id and r.task_id != "-"))
+    text = "Nothing is waiting for your YES or NO in this email, so nothing changed."
+    if ids:
+        text += (f" Still waiting for your YES: {', '.join(ids)}. Reply YES to the email where "
+                 "I asked.")  # fmt: skip
+    _thread_reply(gmail, store, message, text, person.name, ids[0] if ids else "", "command")
+    _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+    logger.info("stray_answer", extra={"waiting": len(ids)})
     return True
 
 

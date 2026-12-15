@@ -109,8 +109,9 @@ def test_yes_twice_changes_nothing_the_second_time(mail):
     ask, _ = world(mail)
     preview = answer(mail, write(mail, P, ask, "70%"))
     done = answer(mail, write(mail, P, preview, "YES"))
-    write(mail, P, preview, "YES")  # again, to the question
+    again = write(mail, P, preview, "YES")  # again, to the question
     write(mail, P, done, "YES")  # again, to the answer
+    assert answer(mail, again).text.startswith("Nothing is waiting for your YES or NO")
     assert state(mail)["G-0001"] == ("In Progress", "0.7")
     assert len(progress_rows(mail)) == 1
     assert [t.id for t in mail.tasks() if t.id.startswith("G-")] == ["G-0001", "G-0002"]
@@ -125,7 +126,6 @@ def test_yes_in_another_tasks_thread_changes_nothing(mail):
     assert [t.id for t in mail.tasks() if t.id.startswith("G-")] == ["G-0001", "G-0002"]
 
 
-@xfail(C18)
 def test_yes_in_another_thread_is_answered(mail):
     ask, second = world(mail)
     write(mail, P, ask, "70%")
@@ -133,7 +133,6 @@ def test_yes_in_another_thread_is_answered(mail):
     assert "G-0001" in answer(mail, stray).text  # e.g. reply YES in G-0001's thread
 
 
-@xfail(C18)
 def test_yes_as_a_new_email_is_not_a_new_task(mail):
     ask, _ = world(mail)
     write(mail, P, ask, "70%")
