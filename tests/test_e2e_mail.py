@@ -184,8 +184,6 @@ def test_replay_second_message_a_new_email_with_the_task_subject_is_no_new_task(
     assert f"(file: {POSITION})" in preview.text
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="M1 a signature logo is treated as a task file")  # fmt: skip
 def test_a_signature_logo_is_not_a_task_file(mail):
     ask = assigned(mail)
     ack = mail.last(K, "Logged as G-0001")

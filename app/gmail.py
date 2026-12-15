@@ -439,6 +439,8 @@ class GoogleGmailClient:
                 continue
             for attachment in message.attachments:
                 key = (attachment.filename, attachment.size)
+                if is_signature_image(attachment):
+                    continue  # the logo in someone's signature (M1)
                 if attachment.data and key not in seen:
                     seen.add(key)
                     files.append(attachment)
@@ -611,13 +613,14 @@ def _staff_sender(store: Any, message: GmailMessage) -> Any:
     return next((p for p in store.staff() if p.email.strip().lower() == message.sender_email), None)
 
 
+def is_signature_image(attachment: Attachment) -> bool:
+    """A small image (a logo in a signature), not a file (v1.4 F2)."""
+    return attachment.mime.startswith("image/") and attachment.size < SIGNATURE_IMAGE_BYTES
+
+
 def _real_files(message: GmailMessage) -> list[Attachment]:
     """Attachments that are files, not signature images (v1.4 F2)."""
-    return [
-        a
-        for a in message.attachments
-        if a.data and not (a.mime.startswith("image/") and a.size < SIGNATURE_IMAGE_BYTES)
-    ]
+    return [a for a in message.attachments if a.data and not is_signature_image(a)]
 
 
 def _thread_reply(
@@ -1179,7 +1182,7 @@ def _raw_request(message: GmailMessage) -> RawRequest:
         body_html=message.body_html,
         sender_name=message.sender_name,
         sender_email=message.sender_email,
-        attachments=message.attachments,
+        attachments=_real_files(message),  # a signature logo is not a task file (M1)
         submitted_by=message.sender_email,
     )
 
