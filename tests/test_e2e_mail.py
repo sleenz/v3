@@ -209,3 +209,15 @@ def test_a_prompt_line_in_a_reply_to_the_task_email_is_no_new_task(mail, entry):
     mail.run(entry)
     assert [t.id for t in mail.tasks() if t.id.startswith("G-")] == ["G-0001"]
     assert "G-0001" in mail.replies_to(sent)[-1].text
+
+
+def test_a_noted_reply_keeps_the_words_not_the_signature(mail):
+    """M2: the Notes line has what the person wrote, not their signature's phone number."""
+    ask = assigned(mail)
+    mail.at(datetime(2026, 12, 1, 15, 0))
+    sent = mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
+    mail.run("backup")
+    assert mail.replies_to(sent)  # the hint (C1)
+    line = mail.task("G-0001").notes.splitlines()[-1]
+    assert line.endswith("Hmm, the figures on page 3 look different from last month.")
+    assert "5550" not in line and P.title not in line

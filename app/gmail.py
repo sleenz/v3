@@ -572,10 +572,30 @@ def _hint_or_note(
     _modify(gmail, message.id, [label], [UNREAD, INBOX])
 
 
+_CONTACT_LINE = re.compile(r"^\s*(?:[PTME]|Tel|Phone|HP|Mobile|Email)\s*[:.]?\s*[+(\d]", re.I)
+
+
+def without_signature(text: str, names: set[str]) -> str:
+    """The text above the sender's signature (M2): it ends at "--", at a line that is just the
+    sender's own name, or at a contact line ("P +852 …", "Tel: …"), so Notes never hold a
+    phone number from a signature."""
+    wanted = {n.strip().casefold() for n in names if n and n.strip()}
+    kept: list[str] = []
+    for line in (text or "").splitlines():
+        plain = line.strip()
+        if plain in ("--", "-- ") or plain.casefold() in wanted or _CONTACT_LINE.match(plain):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
 def _note_task(services: Services, message: GmailMessage, task: Task) -> None:
     """Add a message's text to a task's Notes, with an AuditLog row."""
     # Light clean only: drop the quoted chain but keep short replies such as "Terima kasih, noted".
-    text = " ".join(strip_noise(message.body_text).split()) or "(no text)"
+    staff = _staff_sender(services.store, message)
+    names = {message.sender_name, staff.name if staff else ""}
+    words = without_signature(strip_noise(message.body_text), names)
+    text = " ".join(words.split()) or "(no text)"
     if len(text) > REPLY_NOTE_CHARS:
         text = text[: REPLY_NOTE_CHARS - 1] + "…"
     line = f"Reply from {message.sender_email} on {message.received_at:%d %b %Y %H:%M}: {text}"
