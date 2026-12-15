@@ -228,11 +228,41 @@ def test_real_sdk_clients_are_built_per_mode(monkeypatch):
     """Builds the real google-genai clients (no network call is made)."""
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
     key_provider = ai_module.provider_from_config("Gemini API key", "", "", "proj", "secret")
-    client = key_provider._get_client()
+    client = key_provider._get_client(8.0)
     assert hasattr(client, "interactions")
     vertex = ai_module.provider_from_config("Vertex", "", "asia-southeast1", "proj")
     monkeypatch.setattr("google.auth.default", lambda *a, **k: (MagicMock(), "proj"))
-    assert hasattr(vertex._get_client(), "interactions")
+    assert hasattr(vertex._get_client(20.0), "interactions")
+
+
+def test_each_kind_of_call_gets_an_http_timeout_equal_to_its_own_limit(monkeypatch):
+    """Follow-up 4: a call that times out stops at the HTTP level instead of holding a thread."""
+    from google import genai
+
+    from app import sheet_edit
+    from app.extract import reply as reply_module
+
+    seen: list[int] = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            seen.append(kwargs["http_options"].timeout)
+            self.interactions = MagicMock()
+            self.interactions.create.return_value = MagicMock(output_text=None)
+
+    monkeypatch.setattr(genai, "Client", Client)
+    provider = ai_module.provider_from_config("Gemini API key", "", "", "proj", "secret")
+    provider.read_reply("p")
+    provider.extract("x", CATALOG, [])
+    provider.read_prompt("assign to Staff A", date(2026, 10, 26))
+    provider.read_edit("p")
+    provider.read_reply("again")  # the same client again
+    assert seen == [int(reply_module.TIMEOUT_SECONDS * 1000), int(ai_module.TIMEOUT_SECONDS * 1000),
+                    int(sheet_edit.TIMEOUT_SECONDS * 1000)]  # fmt: skip
+
+
+def test_four_ai_threads():
+    assert ai_module._executor._max_workers == 4
 
 
 def test_key_from_env_first_then_secret_manager(monkeypatch):
@@ -255,7 +285,7 @@ def test_key_never_reaches_the_logs(monkeypatch, caplog):
     provider = ai_module.provider_from_config("Gemini API key", "", "", "proj", "s")
     provider._client_factory = None
     monkeypatch.setattr(
-        provider, "_build_client", lambda: (_ for _ in ()).throw(StatusError(secret, 400))
+        provider, "_build_client", lambda *a: (_ for _ in ()).throw(StatusError(secret, 400))
     )
     with caplog.at_level(logging.DEBUG, logger="grc.ai"):
         run_ai(provider, "x", "x", CATALOG, [])

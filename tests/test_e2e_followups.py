@@ -257,3 +257,40 @@ def test_an_expired_review_keeps_its_file_and_review_sends_it_again(mail):
     mail.run("backup")
     assert mail.task("G-0001").status == "In Review"
     assert mail.last(J, "review requested").file_names == ["Data.xlsx"]
+
+
+# --- 4. A Gemini call that hangs does not block the next one -----------------------------------
+
+
+def test_a_hanging_gemini_call_does_not_block_the_next_reply(mail, monkeypatch):
+    """The first reply's reading hangs (both tries time out and keep their threads busy, as an
+    HTTP call can); the second reply in the same inbox run still gets Gemini's reading."""
+    import threading
+
+    from app.extract import reply as reply_module
+    from app.extract.reply import ReplyReading
+
+    monkeypatch.setattr(reply_module.read_reply, "__defaults__", (0.3, 2))  # 0.3 s, two tries
+    release = threading.Event()
+    ai = mail.ai
+
+    def read_reply(prompt: str):
+        ai.reply_calls.append(prompt)
+        if "page 3" in prompt:
+            release.wait(5)  # hangs until the test ends
+            raise TimeoutError
+        return ReplyReading.model_validate(
+            {"intent": "progress", "progress": 50, "note": "tinggal formatting", "confidence": 0.9}
+        )
+
+    ai.read_reply = read_reply
+    try:
+        ask = accepted(mail)
+        at(mail, DAY, 14, 0)
+        stuck = mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
+        update = mail.reply(P, ask, "udah 50% tinggal formatting")
+        mail.run("backup")
+        assert "I couldn't tell what to change on G-0001" in mail.replies_to(stuck)[-1].text
+        assert "Progress G-0001: 0% → 50%" in mail.replies_to(update)[-1].text
+    finally:
+        release.set()
