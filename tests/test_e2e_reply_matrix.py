@@ -79,11 +79,7 @@ C11 = "C11 the Doer's update to a task they have not accepted does not accept it
 
 
 def _unclear_marks(kind: Kind, shape: str, role: str) -> list:
-    if shape != "thread":
-        return [xfail(C3)]
-    if kind.name in PENDING and role == "Doer":
-        return []  # the YES / NO question's own hint
-    return [xfail(C1)]
+    return [xfail(C3)] if shape != "thread" else []
 
 
 # --- not understood: a hint naming the task, nothing changes -------------------------------------

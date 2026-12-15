@@ -29,7 +29,15 @@ from pydantic import BaseModel, Field
 
 from app import clock, outbox
 from app.extract.clean import strip_noise
-from app.models import AppConfig, Attachment, AuditEntry, FailureRow, OutgoingEmail, RawRequest
+from app.models import (
+    AppConfig,
+    Attachment,
+    AuditEntry,
+    FailureRow,
+    OutgoingEmail,
+    RawRequest,
+    Task,
+)
 from app.notify import acknowledgement_email, with_files
 from app.pipeline import SERVICE_USER, Services, process_request
 from app.settings import Settings
@@ -478,8 +486,64 @@ def _modify(gmail: GmailClient, message_id: str, add: list[str], remove: list[st
 def _note_reply(services: Services, message: GmailMessage, logged_ids: list[str]) -> None:
     """Add a reply's text to the Notes of the task its thread produced."""
     task = next((t for t in (services.store.task_by_source_id(i) for i in logged_ids) if t), None)
-    if task is None:
-        return
+    if task is not None:
+        _note_task(services, message, task)
+
+
+_ACK_WORDS = frozenset({
+    "ok", "oke", "okay", "okey", "okk", "thanks", "thank", "you", "thx", "ty", "tq", "noted",
+    "terima", "kasih", "makasih", "trims", "sip", "siap", "baik", "received", "diterima", "pak",
+    "bu", "all", "ya", "well", "much", "very", "a", "lot", "dear", "team",
+})  # fmt: skip
+
+
+def is_acknowledgement(text: str) -> bool:
+    """ "ok thanks", "Noted.", "terima kasih pak": nothing to do and nothing to answer (C1)."""
+    first = next((line for line in (text or "").splitlines() if line.strip()), "")
+    words = re.findall(r"[a-z]+", first.lower())
+    return bool(words) and len(words) <= 6 and all(w in _ACK_WORDS for w in words)
+
+
+def task_hint(task_id: str) -> str:
+    """The answer to a message about a task that neither the AI nor the rules understood."""
+    return "\n".join([
+        f"I couldn't tell what to change on {task_id}, so nothing changed (your message is in "
+        "its notes). Reply with one line, for example:",
+        f"  review {task_id}   (attach the file)",
+        f"  {task_id} 70   (progress)",
+        f"  blocked {task_id} <reason>",
+        f"  submitted {task_id} <how and when>",
+        f"  status {task_id}",
+    ])  # fmt: skip
+
+
+def _already_applied(services: Services, message_id: str) -> bool:
+    from app import progress
+
+    try:
+        return progress.already_processed(services.store, message_id)
+    except Exception:  # an unreadable ProgressLog must not stop the run; handle the message
+        return False
+
+
+def _hint_or_note(
+    gmail: GmailClient, services: Services, message: GmailMessage, task: Task, label: str
+) -> None:
+    """A message in a task's thread that was not understood (C1): its text goes to the task's
+    Notes; a Staff member gets a hint naming the task, unless it only says thanks. Someone
+    outside the team gets no automatic answer."""
+    _note_task(services, message, task)
+    person = _staff_sender(services.store, message)
+    text = strip_noise(message.body_text) or message.body_text
+    if person is not None and not is_acknowledgement(text):
+        _thread_reply(gmail, services.store, message, task_hint(task.id), person.name, task.id,
+                      "reply")  # fmt: skip
+        logger.info("task_hint", extra={"task_id": task.id})
+    _modify(gmail, message.id, [label], [UNREAD, INBOX])
+
+
+def _note_task(services: Services, message: GmailMessage, task: Task) -> None:
+    """Add a message's text to a task's Notes, with an AuditLog row."""
     # Light clean only: drop the quoted chain but keep short replies such as "Terima kasih, noted".
     text = " ".join(strip_noise(message.body_text).split()) or "(no text)"
     if len(text) > REPLY_NOTE_CHARS:
@@ -676,10 +740,17 @@ def _email_confirmation(
                 logger.error("confirm_files_failed", extra={"error_type": type(error).__name__})
         result = run_command(
             pending.command(),
-            CommandContext(store=store, gmail=gmail, actor=person, channel="Email",
-                           sheet_url=sheet_url, files=files, context_task_id=pending.task_id,
-                           message_id=pending.message_id),
-        )  # fmt: skip
+            CommandContext(
+                store=store,
+                gmail=gmail,
+                actor=person,
+                channel="Email",
+                sheet_url=sheet_url,
+                files=files,
+                context_task_id=pending.task_id,
+                message_id=f"{pending.message_id} {message.id}".strip(),
+            ),
+        )  # fmt: skip  (both ids, as on WhatsApp (QA-B7): a YES read twice is caught too)
         _thread_reply(gmail, store, message, result.reply, person.name, result.task_id or "",
                       "command", result.attachments)  # fmt: skip
         if pending.intake:  # the new email that asked for it was left in the inbox
@@ -747,12 +818,11 @@ def _outbox_reply(
     if person is not None and _understood_email(gmail, services, message, person, task_id,
                                                 sheet_url, thread_kind=kind):  # fmt: skip
         return True
-    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
     task = next((t for t in store.tasks() if t.id == task_id), None) if task_id else None
-    if task is not None:
-        _note_reply(services, message, [task.source_id] if task.source_id else [])
-        if task.source_id:
-            return True
+    if task is not None:  # never silent (C1)
+        _hint_or_note(gmail, services, message, task, REPLY_LABEL)
+        return True
+    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
     _thread_reply(gmail, store, message, REMINDER_HELP, person.name if person else "",
                   task_id or "", "reply")  # fmt: skip
     return True
@@ -1122,6 +1192,13 @@ def process_inbox(
                 continue
             logged = [i for i in gmail.logged_message_ids(message.thread_id) if i != message.id]
             fresh = services.store.task_by_source_id(message.id) is None
+            if fresh and _already_applied(services, message.id):
+                # Read again after its label change failed: its change is saved, nothing to
+                # answer (a second answer to a YES would only confuse).
+                _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+                logger.info("message_already_applied")
+                run.commands += 1
+                continue
             if fresh and _acceptance_reply(gmail, services, message, sheet_url):
                 run.commands += 1  # YES / NO to "please accept" (section 23)
                 continue
@@ -1141,8 +1218,11 @@ def process_inbox(
                 run.commands += 1  # a new email about an open task (section 24)
                 continue
             if logged and services.store.task_by_source_id(message.id) is None:
-                _note_reply(services, message, logged)
-                _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                task = next((t for t in map(services.store.task_by_source_id, logged) if t), None)
+                if task is not None:  # a reply in the request's own thread (C1)
+                    _hint_or_note(gmail, services, message, task, REPLY_LABEL)
+                else:
+                    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
                 run.replies += 1
                 continue
 

@@ -149,20 +149,11 @@ def test_review_as_the_first_line_works_even_with_gemini_down(mail, entry):
 
 
 def test_replay_reproduces_what_production_did_on_1_dec(mail):
-    """Fidelity check of the replay against the production evidence (AuditLog, Notes, the
-    screenshot of the reply). It describes the bugs C1 and C3: delete it when they are fixed."""
-    ask = assigned(mail)
+    """Fidelity check of the replay against the production evidence (the screenshot of the
+    reply at 15:51). It describes bug C3: delete it when C3 is fixed. (The silent reply at 15:09,
+    bug C1, is fixed: see the replay of the first reply below.)"""
+    assigned(mail)
     mail.ai.down()
-    mail.at(datetime(2026, 12, 1, 15, 9))
-    first = mail.reply(P, ask, DONE_1, files=[xlsx(POSITION)])
-    mail.run("backup")
-    assert mail.replies_to(first) == [] and mail.labels(first) == {"GRC/Reply"}
-    assert (
-        mail.task("G-0001")
-        .notes.splitlines()[-1]
-        .startswith(f"Reply from staff.p@example.com on 01 Dec 2026 15:09: {DONE_1}")
-    )
-    assert mail.audit("G-0001")[-1] == ("Reply noted", "Notes", "", "")
     mail.at(datetime(2026, 12, 1, 15, 51))
     second = mail.send(P, "[GRC] G-0001 – Data request (due 08 Dec 2026)", DONE_2,
                        files=[xlsx(POSITION)])  # fmt: skip

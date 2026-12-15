@@ -282,7 +282,6 @@ def test_story3_with_gemini_down_the_fixed_command_works(mail):
     assert mail.task("G-0001").progress == "0.5"
 
 
-@xfail(C1)
 def test_story3_with_gemini_down_plain_words_get_a_hint(mail):
     gets_a_hint(mail, C, accepted(mail, "down"), "udah 50% tinggal formatting")
 
@@ -333,7 +332,6 @@ def test_story5_with_gemini_down_the_fixed_commands_work(mail):
     assert "was approved" in mail.last(C, "extension approved").text
 
 
-@xfail(C1)
 def test_story5_with_gemini_down_plain_words_get_a_hint(mail):
     gets_a_hint(mail, C, accepted(mail, "down"), "minta mundur ke Senin")
 
@@ -405,8 +403,7 @@ def test_story6_with_gemini_down_the_plain_words_still_go_to_review(mail):
 # --- Story 7: "sudah selesai, tolong dicek" without the file --------------------------------------
 
 
-@pytest.mark.parametrize("ai", [pytest.param("up", marks=xfail(C12)),
-                                pytest.param("down", marks=xfail(f"{C1}; {C12}"))])  # fmt: skip
+@pytest.mark.parametrize("ai", [pytest.param("up", marks=xfail(C12)), "down"])
 def test_story7_done_without_the_file_asks_for_it(mail, ai):
     ask = cindy(mail, ai)
     at(mail, 15, 9)
@@ -466,7 +463,6 @@ def test_story8_with_gemini_down_return_works_and_the_doer_is_reminded(mail):
     _returned_and_reminded(mail)
 
 
-@xfail(C1)
 @pytest.mark.parametrize("text", ["ok approved", "revisi, totalnya salah"])
 def test_story8_with_gemini_down_the_reviewers_plain_words_get_a_hint(mail, text):
     review = in_review(mail, "down")
@@ -509,7 +505,6 @@ def test_story9_with_gemini_down_the_fixed_command_works(mail):
     _done_and_told(mail)
 
 
-@xfail(C1)
 def test_story9_with_gemini_down_plain_words_get_a_hint(mail):
     email = approved(mail, "down")
     at(mail, 16, 0)
@@ -558,7 +553,7 @@ def test_story11_thanks_and_noted_change_nothing(mail, ai):
 # --- Story 12: a reply in the old thread of a Done task -------------------------------------------
 
 
-@pytest.mark.parametrize("ai", [pytest.param(a, marks=xfail(C1)) for a in AIS])
+@pytest.mark.parametrize("ai", AIS)
 def test_story12_a_reply_in_a_done_tasks_old_thread_gets_a_hint(mail, ai):
     ask = accepted(mail, ai)
     mail.store.update_task("G-0001", {"Status": "Done", "Progress": "1"})

@@ -820,7 +820,8 @@ def test_gmail_same_update_email_twice_applies_once():
     ctx.services.ai.reply = reading()
     answer(ctx, "m-3", "Yes")
     assert task(ctx, first).notes.count("Note 26 Oct 2026 by Staff A") == 1
-    assert ctx.store.backend.column(PROGRESS_LOG, "Message ID").count("m-1") == 1
+    ids = ctx.store.backend.column(PROGRESS_LOG, "Message ID")  # "<update> <YES>", as on WhatsApp
+    assert sum("m-1" in value.split() for value in ids) == 1
 
 
 # --- 9. privacy ----------------------------------------------------------------------------------
