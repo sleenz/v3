@@ -936,7 +936,8 @@ assigns by PROMPT, so a second confirmation is not wanted. There is no `Acceptan
   - Without a task ID, it is also never read as an update when it has attachments, the
     sender has no open tasks, or the AI is off.
   - If the AI says `request` or `unknown`, or the rules find nothing, the email is logged as a
-    request exactly as before.
+    request exactly as before. **Changed by section 30:** an email that names an existing task
+    is never logged on its own; it gets a hint, and "NEW" in reply logs it.
   - Questions such as "When is G-0012 due?" are answered from the Sheet.
 - **Nothing is lost (D15).** A change from a new email waits for YES like any typed change.
   - The confirmation adds: "Reply NO if this is a new request instead: it is then logged as
@@ -1126,4 +1127,76 @@ Master, Staff and Config, always shown first and applied on YES.
 - **Record.** Every cell goes to AuditLog (`Prompt edit (Master|Staff|Config)`, old and new
   value). Master changes also go to ProgressLog and update `Last updated`, so `undo` works for
   them; Staff and Config changes are undone by another edit.
+
+## 30. Replies always reach their task (live report 1 Dec 2026; approved 15 Dec 2026)
+
+**What happened (G-0008).** The Doer replied in the task's thread with a file: "I'm done, here's
+the file, and please ask Pak Dicki for review". Gemini gave no answer. At 15:09 the reply matched
+the bot's thread, was not understood and was added to Notes with no answer (the file unused). At
+15:51 she sent it again as a new email with the task's subject; it was not understood and, as
+section 24 then allowed, logged as a new task (G-0009). End-to-end tests replay both
+(`tests/test_e2e_mail.py`); bug IDs below are those of the test files.
+
+- **Which task.** In this order: the bot's own thread (`_outbox`); the request's own thread
+  (`GRC/Logged`); `[GRC] G-0008` in the subject (every bot email carries it, so a reply whose
+  thread Gmail split still counts); exactly one existing task ID in the subject or the text
+  (quoted mail left out). An email naming several tasks gets "send one message per task".
+- **Never a new task (C3).** A Staff member's email that names an existing task is an update:
+  understood → the usual flow; not understood → a hint. It is never logged as a request on its
+  own. These stay requests: forwards and mail with a `PROMPT:` line, unless they reply to the
+  task's `[GRC]` email; and a new email from someone outside Staff. A new email (not a reply)
+  that names a task can still be a request: the hint offers "reply NEW", and NEW logs it (D15).
+- **Never silent (C1, C18, C20).** A message about a task that is not understood goes to the
+  task's Notes and the sender gets a hint naming the task and its one-line commands. The only
+  exceptions: acknowledgements ("ok thanks", "noted", "terima kasih"), which are only noted;
+  people outside Staff, whose replies are noted without an automatic answer. A YES or NO with no
+  question open in its thread gets "Nothing is waiting for your YES or NO in this email" and
+  the tasks still waiting elsewhere; it is never logged. An answer the bot could not send leaves
+  `_failures` row `reply:<message id>`.
+- **Notes hold words, not signatures (M2).** The noted text ends at the signature ("--", the
+  sender's own name, or a contact line such as "P +852 …").
+- **Fixed commands do not depend on the AI (C9).** A command with its task ID (`approve
+  G-0012`, `review G-0012`, `G-0012 70`), or one the reply reader has no intent for (approve,
+  return, approve / reject extension, assign, accept, decline, lists, undo), is read by the
+  rules and never sent to Gemini; it works the same with Gemini up or down. The reader
+  (`prompts/reply_v3.md`) adds `approve` and `return` for plain words ("ok approved",
+  "revisi, totalnya salah"); in reply to an "extension asked" email they approve or reject the
+  extension.
+- **Rules for plain words (C4).** With Gemini down: "review", "please review", "minta review",
+  "tolong review / cek / periksa", "for review" — or "I'm done", "done", "selesai", "beres",
+  "kelar" with a file — on a known task is the review. A file from the Doer or Owner whose words
+  are still not understood is offered as the review ("I read this as: send it for review with
+  the attached file"). The review preview names who gets it ("Kirim G-0008 untuk review ke
+  Staff K"): the reviewer is the task's Reviewer column (section 19), never a name in the text.
+- **A review needs its file (C12).** A review asked for in plain words with no file attached and
+  no Link on the task gets "Which file should the reviewer check?" and nothing is sent. The fixed
+  command `review G-0012` without a file still goes (the reviewer may have it already).
+- **The Doer's update accepts (C11).** An update from the Doer (progress, review, done, blocked,
+  extension, note, submitted, snooze) on a task still waiting for their YES / NO (section 27)
+  shows "Your YES also accepts G-0012"; on that one YES the task becomes Accepted and In
+  Progress, then the update is saved.
+- **One open question per email thread (C17).** Each YES confirms the change asked in its own
+  thread; each question expires after 30 minutes; NO drops only that thread's question. On
+  WhatsApp, which has no threads, one open question per person as before. An email YES logs its
+  own message id next to the update's (as WhatsApp does), and a message whose change is already
+  saved is not handled again (a YES read twice after a failed label change).
+- **The Manager's note assigns (C7; extends section 21).** When a Manager or full-time staff
+  member forwards a request without a `PROMPT:` line and the first paragraph of their own note
+  asks for an assignment ("Please assign this to Selina, reviewer Stesya, deadline 3 days"), that
+  paragraph is their PROMPT: the AI reads that paragraph only, names are matched to Staff by the
+  rules, and the task is flagged "Assigned from the sender's note above the forward (no PROMPT:)
+  - check". The signature below is never read. An intern's note assigns nobody.
+- **Signature logos are not files (M1).** Images under 100 KB (signature logos) are left out of a
+  logged request's Files and of the files the bot sends with an assignment or a review.
+- **Gemini failures are visible (C5).** Every failed Gemini call (reading a request, a reply or a
+  Manager's sheet edit: an error, a timeout or an empty answer) adds one to `_failures` row
+  `ai:<yyyy-mm-dd>` with the last error. When there were any since yesterday, the Manager's 10:15
+  email summary starts with "ALERT: Gemini (AI) is failing": the count, the last error and what it
+  usually means (NotConfigured: no key; 404: Config `AI model` wrong; 403: key or location; 400:
+  location not supported; 429: quota; Timeout; EmptyAnswer), and that IT should run
+  `scripts/smoke_gemini.py`. The WhatsApp summary template keeps its five numbers.
+- **Known and not fixed (P2, tests marked xfail):** C10 an unclear reply to a reminder listing
+  several tasks gets the general help text; C13 Support's review and C14 an extension to the due
+  date itself are previewed and refused only at YES; C19 an update read twice gets its preview
+  twice. WhatsApp keeps its own handling of messages naming a task (not part of this change).
 
