@@ -148,25 +148,6 @@ def test_review_as_the_first_line_works_even_with_gemini_down(mail, entry):
 # --- the replay of 1 Dec 2026 ---------------------------------------------------------------
 
 
-def test_replay_reproduces_what_production_did_on_1_dec(mail):
-    """Fidelity check of the replay against the production evidence (the screenshot of the
-    reply at 15:51). It describes bug C3: delete it when C3 is fixed. (The silent reply at 15:09,
-    bug C1, is fixed: see the replay of the first reply below.)"""
-    assigned(mail)
-    mail.ai.down()
-    mail.at(datetime(2026, 12, 1, 15, 51))
-    second = mail.send(P, "[GRC] G-0001 – Data request (due 08 Dec 2026)", DONE_2,
-                       files=[xlsx(POSITION)])  # fmt: skip
-    mail.run("push")
-    [ack] = mail.replies_to(second)
-    assert ack.text.splitlines()[:4] == [
-        "Logged as G-0002: I'm done, here's the file, and please ask Staff K for review",
-        "Proposed owner: none – needs review",
-        "Due: 08 Dec 2026",
-        "Flags: AI unavailable; No deadline found, default used; Needs review: no owner",
-    ]
-
-
 @pytest.mark.xfail(strict=True, raises=AssertionError,
                    reason="C1 silent Notes; C4 no done/review rule; M1 logo as a file")  # fmt: skip
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -219,3 +200,17 @@ def test_a_signature_logo_is_not_a_task_file(mail):
 def test_nothing_is_sent_to_the_bot_mailbox_itself(mail):
     assigned(mail)
     assert all(BOT not in m.header("To") for m in mail.api.sent())
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_a_prompt_line_in_a_reply_to_the_task_email_is_no_new_task(mail, entry):
+    """The Doer writes PROMPT: out of habit and Gmail split the thread (C3)."""
+    ask = assigned(mail, entry)
+    mail.ai.down()
+    mail.at(datetime(2026, 12, 1, 15, 9))
+    sent = mail.reply(P, ask, "PROMPT: I'm finished, please send this to Staff K for review",
+                      subject=ask.subject.replace(" – reply YES or NO", ""))  # fmt: skip
+    assert sent.thread_id != mail.accepted.thread_id  # Gmail started a new thread
+    mail.run(entry)
+    assert [t.id for t in mail.tasks() if t.id.startswith("G-")] == ["G-0001"]
+    assert "G-0001" in mail.replies_to(sent)[-1].text

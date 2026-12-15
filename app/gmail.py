@@ -715,6 +715,19 @@ def _email_confirmation(
     pending = replies.Pending.load(convo.value)
     if pending.thread_id and message.thread_id != pending.thread_id:
         return False  # an answer counts only in the thread that asked (a forged sender: QA6-C1)
+    if pending.name == NEW_REQUEST_PENDING:  # "reply NEW and it is logged as one" (C3)
+        if NEW_REQUEST.match(first):
+            result = _log_request(gmail, services, gmail.get_message(pending.message_id))
+            answer = f"Logged your email as a new request: {result.task_id}."
+        elif replies.is_no(first):
+            answer = "OK, nothing was logged."
+        else:
+            replies.drop_confirm(store, person.name)
+            return False
+        replies.drop_confirm(store, person.name)
+        _thread_reply(gmail, store, message, answer, person.name, "", "command")
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+        return True
     if not (replies.is_no(first) or replies.is_yes(first)):
         replies.drop_confirm(store, person.name)  # anything else drops the question
         return False
@@ -952,6 +965,70 @@ def _manager_edit(
                       intake=new_email and by_ai, extra=extra)  # fmt: skip
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD] if new_email else [UNREAD, INBOX])
     logger.info("prompt_edit_proposed", extra={"n_changes": len(good)})
+    return True
+
+
+NEW_REQUEST_PENDING = "new_request"
+NEW_REQUEST = re.compile(r"^\W*(?:new|new request|baru|request baru|permintaan baru)\b", re.I)
+
+
+def _task_of(store: Any, message: GmailMessage) -> tuple[str | None, list[str], bool]:
+    """The existing task an email names (C3): `[GRC] G-0008` in the subject (every bot email
+    carries it, so a reply whose thread Gmail split still counts), else exactly one existing
+    task ID in the subject or the text (quoted mail left out). Returns (task, every existing
+    task ID named, whether the subject tag named it)."""
+    from app.commands import task_ids_in
+
+    known = {t.id for t in store.tasks() if t.id}
+    tagged = _TASK_SUBJECT.search(message.subject or "")
+    if tagged and tagged.group(1) in known:
+        return tagged.group(1), [tagged.group(1)], True
+    text = f"{message.subject or ''}\n{strip_noise(message.body_text) or ''}"
+    named = [i for i in task_ids_in(text) if i in known]
+    return (named[0] if len(named) == 1 else None), named, False
+
+
+def _task_message(
+    gmail: GmailClient, services: Services, message: GmailMessage, sheet_url: str
+) -> bool:
+    """An email that names an existing task (C3, DESIGN section 30) is an update to it, never a
+    new request: understood, it is handled as any update; not understood, it gets the hint and
+    its text goes to the task's Notes. A new email (not a reply to the task) can still be a new
+    request: "reply NEW" logs it. False, so it stays a request: it names no existing task; it is
+    forwarded or has a PROMPT line and is not a reply to the task's `[GRC]` email; or it is a
+    new email from someone outside the team."""
+    from app import replies
+
+    store = services.store
+    task_id, named, tagged = _task_of(store, message)
+    if not named:
+        return False
+    if not tagged and not _may_be_update(message):
+        return False
+    person = _staff_sender(store, message)
+    task = next((t for t in store.tasks() if t.id == task_id), None) if task_id else None
+    if person is None:
+        if not tagged or task is None:
+            return False  # someone outside the team cannot update a task: a new request
+        _note_task(services, message, task)  # outside the team, replying to the task's email
+        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+        return True
+    if task is None:
+        hint = (f"This email names {', '.join(named)}. Nothing changed. Send one message per "
+                f"task, e.g. status {named[0]}, or reply in that task's email thread.")  # fmt: skip
+        _thread_reply(gmail, store, message, hint, person.name, "", "reply")
+        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+        return True
+    if _understood_email(gmail, services, message, person, task.id, sheet_url, new_email=True):
+        return True
+    _note_task(services, message, task)
+    text = task_hint(task.id)
+    offer = replies.Pending(NEW_REQUEST_PENDING, None, "", message.id, thread_id=message.thread_id)
+    if not tagged and replies.propose(store, person.name, "Email", offer, clock.now()):
+        text += "\n\nIf this email is a new request, reply NEW and it is logged as one."
+    _thread_reply(gmail, store, message, text, person.name, task.id, "reply")
+    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD] if not tagged else [UNREAD, INBOX])
+    logger.info("task_message_hint", extra={"task_id": task.id})
     return True
 
 
@@ -1213,6 +1290,9 @@ def process_inbox(
                 continue
             if fresh and _email_command(gmail, services, message, logged, sheet_url):
                 run.commands += 1
+                continue
+            if fresh and not logged and _task_message(gmail, services, message, sheet_url):
+                run.replies += 1  # names an existing task: never a new one (C3)
                 continue
             if fresh and not logged and _staff_update(gmail, services, message, sheet_url):
                 run.commands += 1  # a new email about an open task (section 24)

@@ -78,21 +78,12 @@ C9 = "C9 with Gemini working, a Reviewer's or Manager's command in a bot thread 
 C11 = "C11 the Doer's update to a task they have not accepted does not accept it"
 
 
-def _unclear_marks(kind: Kind, shape: str, role: str) -> list:
-    return [xfail(C3)] if shape != "thread" else []
-
-
 # --- not understood: a hint naming the task, nothing changes -------------------------------------
 
 
 @pytest.mark.parametrize(
     ("kind", "shape", "role"),
-    [
-        pytest.param(k, s, r, id=f"{k.name}-{s}-{r}", marks=_unclear_marks(k, s, r))
-        for k in KINDS
-        for s in SHAPES
-        for r in ROLES
-    ],
+    [pytest.param(k, s, r, id=f"{k.name}-{s}-{r}") for k in KINDS for s in SHAPES for r in ROLES],
 )
 def test_a_reply_the_bot_cannot_read_gets_a_hint_naming_its_task(mail, kind, shape, role):
     got = kind.build(mail)

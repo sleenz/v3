@@ -494,11 +494,16 @@ def test_attachments_without_a_task_id_are_a_request_and_skip_the_ai():
 
 
 @pytest.mark.parametrize("intent", ["request", "unknown"])
-def test_a_new_request_mentioning_an_old_task_id_is_a_request(intent):
+def test_a_new_email_naming_an_old_task_gets_a_hint_and_new_logs_it(intent):
+    """Section 30 (C3): an email naming an existing task is never logged as a new request on
+    its own; the sender is asked, and "NEW" logs it."""
     ctx = ai_ctx(intent=intent)
     first = add(ctx, "Q3 stress test", Status="Done", Progress=1)
     email(ctx, "m-1", f"Please prepare the Q4 stress test the same way as {first}", subject="Q4")
-    assert len(requests(ctx)) == 1
+    assert requests(ctx) == [] and "reply NEW" in last_reply(ctx)
+    answer(ctx, "m-2", "NEW")
+    assert [t.source_id for t in requests(ctx)] == ["m-1"]
+    assert "Logged your email as a new request" in last_reply(ctx)
 
 
 @pytest.mark.parametrize(
@@ -520,11 +525,12 @@ def test_without_a_task_id_an_unsure_or_failing_ai_leaves_a_request(ai):
     assert len(requests(ctx)) == 1 and task(ctx, first).progress_value == 0.4
 
 
-def test_with_a_task_id_a_failing_ai_falls_back_to_rules_and_finds_a_request():
+def test_with_a_task_id_a_failing_ai_and_no_rule_get_a_hint_not_a_request():
     ctx = context(FakeAIProvider(reply=RuntimeError("boom")), ai_on=True)
     first = add(ctx, "ATMR report")
     email(ctx, "m-1", f"Please send the {first} pack to the regulator by Friday")
-    assert len(requests(ctx)) == 1 and task(ctx, first).progress_value == 0.4
+    assert requests(ctx) == [] and task(ctx, first).progress_value == 0.4
+    assert f"I couldn't tell what to change on {first}" in last_reply(ctx)
 
 
 def test_a_sender_with_no_open_tasks_is_a_request_and_costs_no_ai_call():
