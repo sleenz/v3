@@ -294,3 +294,54 @@ def test_a_hanging_gemini_call_does_not_block_the_next_reply(mail, monkeypatch):
         assert "Progress G-0001: 0% → 50%" in mail.replies_to(update)[-1].text
     finally:
         release.set()
+
+
+# --- 5. _outbox: read once per inbox run, pruned daily -----------------------------------------
+
+
+def _outbox_reads(mail: Mail) -> int:
+    """Reads of the whole _outbox tab (appending reads only its header row, '_outbox'!1:1)."""
+    return sum(
+        1 for kind, ranges in mail.backend.calls if kind == "get" and "'_outbox'" in (ranges or ())
+    )
+
+
+def test_one_inbox_run_reads_outbox_once(mail):
+    ask = accepted(mail)
+    second = mail.last(P, "G-0002 – Quarterly return")
+    at(mail, DAY, 14, 0)
+    mail.reply(P, ask, "G-0001 60")
+    mail.reply(P, second, "G-0002 30")
+    mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
+    before = _outbox_reads(mail)
+    mail.run("backup")
+    assert _outbox_reads(mail) - before == 1
+
+
+def test_a_row_recorded_in_the_run_is_seen_by_the_run():
+    from app import outbox
+    from tests.fakes import FakeSheetsBackend, FakeSheetStore
+
+    store = FakeSheetStore(FakeSheetsBackend.from_fixtures())
+    store.load()
+    with outbox.one_read():
+        assert outbox.by_thread(store, "t-1") == []
+        outbox.record(store, "Email", "m-1", "Staff P", ["G-0001"], "reply", "t-1")
+        assert [r.message_id for r in outbox.by_thread(store, "t-1")] == ["m-1"]
+
+
+def test_the_daily_job_keeps_ninety_days_of_outbox(mail):
+    from datetime import timedelta
+
+    from app import clock, outbox
+
+    mail.store.load()
+    now = clock.now()
+    outbox.record(mail.store, "Email", "old", "Staff P", ["G-0001"], "reply", "t-old",
+                  now=now - timedelta(days=91))  # fmt: skip
+    outbox.record(mail.store, "Email", "recent", "Staff P", ["G-0001"], "reply", "t-new",
+                  now=now - timedelta(days=89))  # fmt: skip
+    response = mail.http.post("/jobs/recurring")
+    assert response.status_code == 200 and response.json()["outbox_pruned"] >= 1
+    kept = [r["Message ID"] for r in mail.outbox()]
+    assert "recent" in kept and "old" not in kept

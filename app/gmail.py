@@ -1440,6 +1440,26 @@ def process_inbox(
     bot = gmail.address()
     staff = staff_addresses(services.store)
     run = InboxRun()
+    with outbox.one_read():  # _outbox read once per run (follow-up 5)
+        _each_message(gmail, services, limit, budget_seconds, monotonic, sheet_url, config,
+                      bot, staff, started, run)  # fmt: skip
+    logger.info("gmail_run", extra=_log_counts(run))
+    return run
+
+
+def _each_message(
+    gmail: GmailClient,
+    services: Services,
+    limit: int,
+    budget_seconds: float,
+    monotonic: Callable[[], float],
+    sheet_url: str,
+    config: AppConfig,
+    bot: str,
+    staff: frozenset[str],
+    started: float,
+    run: InboxRun,
+) -> None:
     for message_id in gmail.unread_inbox(limit):
         if monotonic() - started > budget_seconds:
             logger.info("run_budget_reached", extra={"budget_seconds": budget_seconds})
@@ -1534,5 +1554,3 @@ def process_inbox(
             run.created += 1
         else:
             run.duplicates += 1
-    logger.info("gmail_run", extra=_log_counts(run))
-    return run
