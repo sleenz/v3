@@ -145,8 +145,19 @@ class StaffMember(_SheetRow):
     # Free text (e.g. `Yes`, or the date consent was given); for the reminder engine (v1.4 part 2).
     whatsapp_opt_in: str = Field(default="", alias="WhatsApp opt-in")
     reminders_paused: str = Field(default="", alias="Reminders paused")
+    # Optional: the person's other addresses (aliases), comma-separated, read as the same person.
+    other_emails: str = Field(default="", alias="Other emails")
 
     _dates = field_validator("internship_end", mode="before")(_text_date)
+
+    @property
+    def emails(self) -> frozenset[str]:
+        """Email plus Other emails, lower case."""
+        parts = [self.email, *self.other_emails.replace(";", ",").split(",")]
+        return frozenset(p.strip().lower() for p in parts if p.strip())
+
+    def has_email(self, address: str) -> bool:
+        return address.strip().lower() in self.emails
 
     @property
     def division_list(self) -> list[str]:
@@ -573,7 +584,8 @@ ConversationStep = Literal["blocked_reason", "extension_date", "done_proof", "re
 
 
 class Conversation(_SheetRow):
-    """One `_conversations` row: a question the bot asked and waits 30 minutes for."""
+    """One `_conversations` row: a question the bot asked and waits for (Config `Confirm window
+    (minutes)`; blank: until Workday end on the next working day)."""
 
     person: str = Field(alias="Person")
     channel: Channel = Field(alias="Channel")
@@ -655,6 +667,10 @@ class AppConfig(_SheetRow):
     known_requesters: list[str] = Field(default_factory=list, alias="Known requesters")
     builder_email: str = Field(default="", alias="Builder email")
     allowed_senders: list[str] = Field(default_factory=list, alias="Allowed senders")
+    # Who may send new requests, in words, for the answer to anyone else in Staff (D16).
+    request_senders: str = Field(
+        default="GH GRC, VP Finance and Risk and VP ICC", alias="Who may send requests"
+    )
     # v1.2 decision A: no Drive by default. `Drive` turns task folders back on (DESIGN D5).
     file_storage: Literal["Drive", "None"] = Field(default="None", alias="File storage")
     # v1.2 item 11: email PDFs go to the AI unmasked. Blank or missing = on; FALSE/No turns it off.
@@ -662,6 +678,8 @@ class AppConfig(_SheetRow):
     # Reminder schedule (DESIGN section 22): editable in the sheet, no deploy needed.
     workday_start: time = Field(default=time(10, 0), alias="Workday start")
     workday_end: time = Field(default=time(19, 0), alias="Workday end")
+    # How long a "Reply YES to confirm" waits. Blank: until Workday end on the next working day.
+    confirm_window_minutes: int | None = Field(default=None, alias="Confirm window (minutes)")
     reminder_time_morning: time = Field(default=time(10, 0), alias="Reminder time morning")
     reminder_time_manager: time = Field(default=time(10, 15), alias="Reminder time manager")
     reminder_time_due_today: time = Field(default=time(14, 0), alias="Reminder time due today")
@@ -722,6 +740,12 @@ class AppConfig(_SheetRow):
             return [int(float(part)) for part in re.split(r"[;,\s]+", value) if part.strip()]
         return value
 
+    @field_validator("confirm_window_minutes", mode="before")
+    @classmethod
+    def _window(cls, value: object) -> object:
+        value = _blank_to_none(value)
+        return int(float(value)) if isinstance(value, str | float) else value
+
     @field_validator("allowed_senders", mode="before")
     @classmethod
     def _senders(cls, value: object) -> object:
@@ -739,7 +763,13 @@ class AppConfig(_SheetRow):
         return any(entry in (email, domain) for entry in self.allowed_senders)
 
     @field_validator(
-        "ai_provider", "ai_model", "sender_name", "file_storage", "ai_reads_pdfs", mode="before"
+        "ai_provider",
+        "ai_model",
+        "sender_name",
+        "file_storage",
+        "ai_reads_pdfs",
+        "request_senders",
+        mode="before",
     )
     @classmethod
     def _blank_uses_default(cls, value: object, info: ValidationInfo) -> object:
@@ -774,7 +804,7 @@ REQUIRED_CONFIG_SETTINGS: tuple[str, ...] = tuple(
 
 OPTIONAL_STAFF_COLUMNS = frozenset(
     {"WhatsApp", "Title", "Department", "Divisions", "Reports to", "Reminder channel",
-     "WhatsApp opt-in", "Reminders paused"}
+     "WhatsApp opt-in", "Reminders paused", "Other emails"}
 )  # fmt: skip
 
 REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {

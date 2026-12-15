@@ -6,7 +6,8 @@ a question, a list or help request, a new request (WhatsApp intake), or nothing:
   else a task ID in the text, else the AI's `task_id`, else the person's only open task;
 - the AI (`app/extract/reply.py`) reads intent, progress, note and date; when it is off, fails,
   returns invalid JSON or is under 0.6 confident, the section 19 parser decides;
-- a change is proposed, never applied: it waits in `_conversations` (step `confirm`, 30 minutes)
+- a change is proposed, never applied: it waits in `_conversations` (step `confirm`, until
+  Config `Confirm window (minutes)`, blank = Workday end on the next working day)
   until the person answers Ya / YES. Questions are answered from the Sheet at once.
 """
 
@@ -23,11 +24,24 @@ from app.extract.ai import AIProvider
 from app.extract.clean import mask_text
 from app.extract.reply import ReplyReading, TaskLine, read_reply
 from app.lifecycle import CHANGES, task_status
-from app.models import CONVERSATIONS, Channel, Conversation, StaffMember, Task
+from app.models import CONVERSATIONS, AppConfig, Channel, Conversation, StaffMember, Task
 from app.sheets import SchemaError, SheetStore
 
 Kind = Literal["change", "ask", "pick", "question", "list", "help", "request", "nothing", "now"]
-CONFIRM_MINUTES = 30
+KEEP_EXPIRED = timedelta(days=1)  # an expired question is kept this long for a clear late answer
+
+
+def confirm_expiry(now: datetime, config: AppConfig) -> datetime:
+    """When a question asked now expires: Config `Confirm window (minutes)`, or, blank, at
+    Workday end (19:00) on the next working day (holidays skipped)."""
+    if config.confirm_window_minutes:
+        return now + timedelta(minutes=config.confirm_window_minutes)
+    from app.reminders import next_workday
+
+    day = next_workday(now.date(), config.holidays)
+    return datetime.combine(day, config.workday_end, tzinfo=now.tzinfo)
+
+
 YES_WORDS = frozenset({"ya", "yes", "y", "ok", "oke", "iya", "betul", "benar", "confirm", "setuju"})
 NO_WORDS = frozenset({"batal", "no", "tidak", "cancel", "gak", "nggak", "jangan"})
 _HALF = re.compile(r"^(?:udah\s+|sudah\s+)?(?:setengah(?:\s+jalan)?|half(?:\s*way)?)$", re.I)
@@ -58,6 +72,7 @@ class Pending:
     email_id: str = ""  # the email whose attachments go with it
     thread_id: str = ""  # email: the YES must come in this thread (QA6-C1)
     intake: bool = False  # a new email read as an update: NO logs it as a request (s. 24)
+    before: dict[str, str] = field(default_factory=dict)  # the task when asked (section 32)
 
     def command(self) -> Command:
         return Command(self.name, self.task_id, self.value)  # type: ignore[arg-type]
@@ -73,6 +88,27 @@ class Pending:
 def _pct(task: Task) -> int:
     value = task.progress_value
     return round(value * 100) if value is not None else 0
+
+
+def snapshot(task: Task | None) -> dict[str, str]:
+    """What a YES must still find on the task (section 32): Status, Progress, Doer, Due date."""
+    if task is None:
+        return {}
+    due = f"{task.due_date:%d %b %Y}" if task.due_date else ""
+    return {"Status": task.status, "Progress": f"{_pct(task)}%", "Doer": task.doer, "Due date": due}
+
+
+def changed_since(pending: Pending, task: Task | None) -> str:
+    """What changed on the task since the question was asked ("" when nothing did): a YES then
+    saves nothing, so a late YES never overwrites someone else's change."""
+    if not pending.before or task is None:
+        return ""
+    now = snapshot(task)
+    return "; ".join(
+        f"{field_name} {old or '(blank)'} → {now.get(field_name) or '(blank)'}"
+        for field_name, old in pending.before.items()
+        if now.get(field_name, old) != old
+    )
 
 
 def task_lines(tasks: list[Task]) -> list[TaskLine]:
@@ -216,6 +252,62 @@ _DONE_WORDS = re.compile(
 )
 
 
+_QUESTION_START = re.compile(
+    r"^\W*(?:what|how|when|apa|kapan|gimana|berapa|status|tugas)\b", re.IGNORECASE
+)
+_MY_TASKS = re.compile(
+    r"\b(?:my tasks?|tasks?|tugas(?:ku| saya| aku)?|kerjaan(?:ku| saya)?|pekerjaan|to-?dos?|"
+    r"what do i have|what have i got)\b",
+    re.IGNORECASE,
+)
+_TASK_WORDS = re.compile(
+    r"\b(?:deadline|due|review|progress|status|report|laporan|submit|submitted|file)\b", re.I
+)
+_STOP = frozenset({"the", "a", "an", "of", "for", "and", "to", "in", "on", "with", "data",
+                   "dan", "untuk", "ke", "di", "yang"})  # fmt: skip
+
+
+def first_line(text: str) -> str:
+    return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
+
+
+def looks_question(text: str) -> bool:
+    """A question by the rules: the first line ends with "?" or starts with what / how / when /
+    apa / kapan / gimana / berapa / status / tugas (follow-up: questions are never tasks)."""
+    line = first_line(text)
+    return bool(line) and (line.endswith("?") or bool(_QUESTION_START.match(line)))
+
+
+def asks_my_tasks(text: str) -> bool:
+    """ "what is my task for today", "tugas saya apa", "what do I have this week"."""
+    return bool(_MY_TASKS.search(first_line(text)))
+
+
+def names_a_task(text: str) -> bool:
+    """Mentions something about one task (deadline, review, report ...) without naming it."""
+    return bool(_TASK_WORDS.search(first_line(text)))
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 1} - _STOP
+
+
+def title_matches(text: str, tasks: list[Task]) -> list[Task]:
+    """The person's tasks whose title the text names, without Gemini: the most title words in
+    the text, at least two (or the whole title when it has one word)."""
+    said = _words(text)
+    scored = []
+    for task in tasks:
+        title = _words(task.title)
+        hits = len(title & said)
+        if title and (hits >= 2 or hits == len(title)):
+            scored.append((hits, task))
+    if not scored:
+        return []
+    best = max(hits for hits, _ in scored)
+    return [task for hits, task in scored if hits == best]
+
+
 def _by_phrase(
     text: str, known: str | None, tasks: dict[str, Task], has_files: bool
 ) -> Understanding | None:
@@ -247,6 +339,8 @@ def _by_rules(
     command = parse_command(text, has_context=context is not None)
     if command is None and _HALF.match(plain) and context:
         command = Command("progress", None, "50")
+    if command is None and known and looks_question(text):  # "how's the review going?"
+        return Understanding("question", task_id=known)
     if command is None:
         return _by_phrase(text, known, tasks, has_files) or Understanding("nothing", task_id=known)
     if command.name in ("mine", "today", "week", "all", "recurring", "files", "pause", "resume",
@@ -383,7 +477,11 @@ def propose(
         from app import submission
 
         pending.value = submission.freeze(pending.value, now)
-    rows = [r for r in _rows(store) if r.expires_at > now and not _replaced(r, person, pending)]
+    # Expired questions stay a day, everyone's, so a late YES gets "expired" (not "nothing waits").
+    keep_after = now - KEEP_EXPIRED
+    rows = [
+        r for r in _rows(store) if r.expires_at > keep_after and not _replaced(r, person, pending)
+    ]
     rows.append(
         Conversation(
             person=person,
@@ -392,7 +490,7 @@ def propose(
             task_id=pending.task_id or "-",
             value=pending.dump(),
             started_at=now,
-            expires_at=now + timedelta(minutes=CONFIRM_MINUTES),
+            expires_at=confirm_expiry(now, store.config()),
         )
     )
     try:
@@ -461,6 +559,18 @@ def expired_confirm(
         ),
         None,
     )
+
+
+def expired_review(store: SheetStore, person: str, task_id: str, now: datetime) -> Pending | None:
+    """The person's review of `task_id` that expired in the last day with a file attached: its
+    file is sent again with a new `review G-xxxx` (follow-up 3)."""
+    for row in _rows(store):
+        if not (_mine(row, person, "Email", None) and now - KEEP_EXPIRED < row.expires_at <= now):
+            continue
+        pending = Pending.load(row.value)
+        if pending.name == "review" and pending.task_id == task_id and pending.email_id:
+            return pending
+    return None
 
 
 def open_confirms(

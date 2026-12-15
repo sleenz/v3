@@ -425,6 +425,33 @@ def recurring_reply(store: SheetStore, today: date) -> str:
     return "\n".join(parts).strip()
 
 
+def _marked_line(task: Task, person: StaffMember | None, today: date) -> str:
+    mark = ""
+    if task.due_date is not None and task.due_date < today:
+        mark = "OVERDUE – "
+    elif task.due_date == today:
+        mark = "DUE TODAY – "
+    return _line(task, person).replace("• ", f"• {mark}", 1)
+
+
+def task_overview(person: StaffMember, tasks: list[Task], today: date, focus_today: bool = False
+                  ) -> str:  # fmt: skip
+    """Every open task of the person, by due date, overdue and due today marked first. With
+    `focus_today` ("hari ini"): due today or overdue first, then "Other open tasks"."""
+    mine = _sorted(_mine([t for t in tasks if t.id], person))
+    if not focus_today:
+        if not mine:
+            return f"{person.name}, you have no open tasks."
+        lines = [_marked_line(t, person, today) for t in mine]
+        return "\n".join([f"{person.name}, your open tasks ({len(mine)}):", *lines])
+    now = [t for t in mine if t.due_date is not None and t.due_date <= today]
+    rest = [t for t in mine if t not in now]
+    text = _list_reply("Due today or overdue", now, person)
+    if rest:
+        text += "\n\nOther open tasks:\n" + "\n".join(_line(t, person) for t in rest)
+    return text
+
+
 def _list_reply(title: str, tasks: list[Task], person: StaffMember | None = None) -> str:
     if not tasks:
         return f"{title}: nothing."
@@ -506,13 +533,12 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
 
     if command.name in ("mine", "today", "week"):
         mine = _mine(tasks, actor)
-        if command.name == "today":
-            mine = [t for t in mine if t.due_date and t.due_date <= today]
-            return CommandResult(_list_reply("Due today or overdue", mine, actor))
+        if command.name == "today":  # due today or overdue, then the other open tasks
+            return CommandResult(task_overview(actor, tasks, today, focus_today=True))
         if command.name == "week":
             mine = [t for t in mine if t.due_date and t.due_date <= today + timedelta(days=7)]
             return CommandResult(_list_reply("Due within 7 days", mine, actor))
-        return CommandResult(_list_reply(f"{actor.name}, your open tasks", mine, actor))
+        return CommandResult(task_overview(actor, tasks, today))
 
     if command.name in ("all", "recurring", "pause", "resume"):
         if not is_manager:

@@ -124,7 +124,7 @@ def test_review_as_the_first_line_works_even_with_gemini_down(mail, entry):
         "Reply YES to confirm (nothing has changed yet):\n"
         f"  Kirim G-0001 untuk review ke Staff K – Status G-0001: In Progress → In Review "
         f"(file: {POSITION})\n"
-        "\nReply NO to cancel. This waits 30 minutes.\n"
+        "\nReply NO to cancel. This waits until Wed 02 Dec 19:00.\n"
     )
     assert mail.labels(command) == {"GRC/Command"} and mail.task("G-0001").status == "In Progress"
     mail.later(3)

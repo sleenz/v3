@@ -5,7 +5,8 @@ by code only and never sent to the AI. Every change goes through `lifecycle.run_
 permissions, AuditLog, ProgressLog and notices are the same as for typed commands and email.
 
 A question that needs a typed answer (the reason it is blocked, the new date, the proof file,
-the review file, the return notes) is a `_conversations` row that waits 30 minutes.
+the review file, the return notes) is a `_conversations` row that waits (Config `Confirm
+window (minutes)`; blank: until Workday end on the next working day).
 
 The 24-hour window (`_wa_window`): free-form messages (text, buttons, lists) only reach a person
 who wrote to the bot in the last 24 hours; otherwise a notice goes as the template
@@ -59,7 +60,7 @@ QUESTIONS: dict[str, str] = {
         "email/portal. Boleh lampirkan bukti (atau batal)."
     ),
 }
-EXPIRED_TEXT = "Waktu menjawab untuk {task} sudah habis (30 menit). Tidak ada yang diubah."
+EXPIRED_TEXT = "Waktu menjawab untuk {task} sudah habis. Tidak ada yang diubah."
 
 
 # --- Ids -------------------------------------------------------------------------------------
@@ -367,7 +368,7 @@ def _finish(ctx: Any, person: StaffMember, message: Any, command: Command,
         from app.models import OutgoingEmail
         from app.notify import with_files
 
-        subject = f"[GRC] Files for {result.task_id}"
+        subject = f"[GRC] {result.task_id} – files"  # the task tag, as every bot email
         email = OutgoingEmail(
             to=[person.email.strip()], subject=subject, text=reply, html=f"<p>{reply}</p>"
         )

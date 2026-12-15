@@ -316,8 +316,13 @@ def backend() -> FakeSheetsBackend:
     data.tabs["Master"][0].append("Acceptance")
     for row in data.tabs["Master"][1:]:
         row.append("")
-    settings = {"File storage": "None", "Allowed senders": "@example.com",
-                "AI provider": "Gemini API key", "Sender name": BOT_NAME}  # fmt: skip
+    settings = {
+        "File storage": "None",
+        "Allowed senders": "@example.com",
+        "AI provider": "Gemini API key",
+        "Sender name": BOT_NAME,
+        "Confirm window (minutes)": "",
+    }  # fmt: skip  (blank, as production: next day 19:00)
     for row in data.tabs["Config"]:
         if row and row[0] in settings:
             row[1] = settings[row[0]]

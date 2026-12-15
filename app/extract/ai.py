@@ -46,7 +46,9 @@ AI_UNAVAILABLE_FLAG = "AI unavailable"
 PDF_DEADLINE_FLAG = "Deadline from attachment - check"
 PDFS_SKIPPED_FLAG = "Some PDFs not read by AI (more than 3 files or 10 MB)"
 
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai")
+# Four threads: a call that times out stops at its HTTP timeout (GeminiProvider), and until then
+# it holds one thread; the next calls must still find a free one (follow-up 4).
+_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai")
 
 
 class NotConfigured(Exception):
@@ -180,13 +182,26 @@ class NullProvider:
         return None
 
 
+def _reply_timeout() -> float:
+    from app.extract.reply import TIMEOUT_SECONDS as REPLY_TIMEOUT
+
+    return REPLY_TIMEOUT
+
+
+def _edit_timeout() -> float:
+    from app.sheet_edit import TIMEOUT_SECONDS as EDIT_TIMEOUT
+
+    return EDIT_TIMEOUT
+
+
 class GeminiProvider:
     """Gemini through the google-genai SDK (2.33): API-key mode or Vertex mode (DESIGN D6).
 
     Uses the SDK's documented structured-output call, `client.interactions.create(...,
     response_format={"type": "text", "mime_type": "application/json", "schema": ...})`, and
     reads `interaction.output_text`. The SDK's own retries are switched off: `run_ai` owns the
-    timeout-and-one-retry policy. Requests are not stored on Google's side (`store=False`).
+    timeout-and-one-retry policy, and each kind of call gets a client whose HTTP timeout equals
+    its own limit. Requests are not stored on Google's side (`store=False`).
     """
 
     def __init__(
@@ -206,24 +221,25 @@ class GeminiProvider:
         self._project = project
         self._region = region
         self._client_factory = client_factory
-        self._client: Any = None
+        self._clients: dict[float, Any] = {}
         self._lock = threading.Lock()
 
-    def _get_client(self) -> Any:
+    def _get_client(self, timeout: float) -> Any:
+        """A client whose HTTP timeout equals the caller's timeout for this kind of call, so a
+        call that times out stops instead of holding one of the AI threads (follow-up 4)."""
         with self._lock:
-            if self._client is None:
-                self._client = (
-                    self._client_factory() if self._client_factory else self._build_client()
+            if timeout not in self._clients:
+                self._clients[timeout] = (
+                    self._client_factory() if self._client_factory else self._build_client(timeout)
                 )
-            return self._client
+            return self._clients[timeout]
 
-    def _build_client(self) -> Any:
+    def _build_client(self, timeout: float) -> Any:
         from google import genai
         from google.genai import types
 
         http_options = types.HttpOptions(
-            # The longest call (with PDFs); run_ai enforces the shorter limit for text only.
-            timeout=int(PDF_TIMEOUT_SECONDS * 1000),
+            timeout=int(timeout * 1000),  # milliseconds, equal to the caller's timeout
             retry_options=types.HttpRetryOptions(attempts=1),
         )
         if self.mode == "vertex":
@@ -261,7 +277,8 @@ class GeminiProvider:
                     for document in documents
                 ),
             ]
-        interaction = self._get_client().interactions.create(
+        limit = PDF_TIMEOUT_SECONDS if documents else TIMEOUT_SECONDS
+        interaction = self._get_client(limit).interactions.create(
             model=self.model,
             input=content,
             response_format={
@@ -279,7 +296,7 @@ class GeminiProvider:
 
     def read_prompt(self, prompt_text: str, today: date) -> PromptReading | None:
         """Only the sender's PROMPT line goes in: no request text, no PDF (DESIGN section 21)."""
-        interaction = self._get_client().interactions.create(
+        interaction = self._get_client(TIMEOUT_SECONDS).interactions.create(
             model=self.model,
             input=prompt_reading_prompt(prompt_text, today),
             response_format={
@@ -300,7 +317,7 @@ class GeminiProvider:
         today's date go in; strict JSON comes back."""
         from app.extract.reply import REPLY_SCHEMA, ReplyReading
 
-        interaction = self._get_client().interactions.create(
+        interaction = self._get_client(_reply_timeout()).interactions.create(
             model=self.model,
             input=prompt,
             response_format={
@@ -321,7 +338,7 @@ class GeminiProvider:
         names and today's date go in; strict JSON comes back."""
         from app.sheet_edit import EDIT_SCHEMA, EditReading
 
-        interaction = self._get_client().interactions.create(
+        interaction = self._get_client(_edit_timeout()).interactions.create(
             model=self.model,
             input=prompt,
             response_format={

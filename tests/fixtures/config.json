@@ -99,6 +99,10 @@
   {
    "Setting": "Workday start",
    "Value": "08:00"
+  },
+  {
+   "Setting": "Confirm window (minutes)",
+   "Value": 30
   }
  ]
 }

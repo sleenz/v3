@@ -144,16 +144,29 @@ def test_yes_as_a_new_email_is_not_a_new_task(mail):
     assert "G-0001" in answer(mail, stray).text
 
 
-def test_yes_after_thirty_minutes_changes_nothing(mail):
+def test_yes_after_the_window_changes_nothing(mail):
+    """Config "Confirm window (minutes)" blank (as production): the question asked on Tuesday
+    13:01 waits until Workday end on the next working day, Wednesday 19:00."""
+    from datetime import datetime
+
+    ask, _ = world(mail)
+    preview = answer(mail, write(mail, P, ask, "70%"))
+    assert "This waits until Wed 02 Dec 19:00." in preview.text
+    mail.at(datetime(2026, 12, 2, 19, 5))
+    late = answer(mail, write(mail, P, preview, "YES"))
+    assert late.text == (
+        "That question expired (Wed 02 Dec 19:00), so nothing changed on G-0001. Send it again if "
+        "you still want it.\n"
+    )
+    assert state(mail)["G-0001"] == ("In Progress", "") and progress_rows(mail) == []
+
+
+def test_a_yes_after_thirty_one_minutes_now_counts(mail):
     ask, _ = world(mail)
     preview = answer(mail, write(mail, P, ask, "70%"))
     mail.later(31)
-    late = answer(mail, write(mail, P, preview, "YES"))
-    assert late.text == (
-        "That question expired after 30 minutes, so nothing changed on G-0001. Send the update "
-        "again if you still want it.\n"
-    )
-    assert state(mail)["G-0001"] == ("In Progress", "") and progress_rows(mail) == []
+    write(mail, P, preview, "YES")
+    assert state(mail)["G-0001"] == ("In Progress", "0.7")
 
 
 @pytest.mark.parametrize("word", ["NO", "no", "Batal", "batal.", "tidak", "cancel", "no thanks"])

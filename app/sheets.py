@@ -697,9 +697,20 @@ class SheetStore:
         if not rows:
             return
         with self._lock:
-            tab = self._fresh_service(name)
+            tab = self._service_header(name)  # the header only: the tab can be long (_outbox)
             encoded = [tab.encode(row.model_dump(by_alias=True)) for row in rows]
             self._backend.append(quote_tab(name) + "!A1", encoded)
+
+    def _service_header(self, name: str) -> TabData:
+        """A service tab's header row, read fresh, without its rows (for appending)."""
+        if name not in set(self._backend.sheet_titles()):
+            raise SchemaError([f"missing tab {name}"])
+        [values] = self._backend.get([quote_tab(name) + "!1:1"])
+        tab = TabData.from_values(name, values[:1])
+        missing = [column for column in SERVICE_TABS[name] if column not in tab.header]
+        if missing:
+            raise SchemaError([f"{name} is missing column(s): {', '.join(missing)}"])
+        return tab
 
     def rewrite_service(self, name: str, rows: list[BaseModel]) -> None:
         """Replace a service tab's rows (used to drop sent queue items and old rows)."""

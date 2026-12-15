@@ -149,7 +149,7 @@ def logged_text(result: TaskResult, failed_files: list[str]) -> str:
 
 
 def my_tasks_text(services: Services, email: str) -> str:
-    person = next((p for p in services.store.staff() if p.email.strip().lower() == email), None)
+    person = next((p for p in services.store.staff() if p.has_email(email)), None)
     if person is None:
         return "I can't find your email in the Staff tab. Ask the GRC manager to add it."
     return person_tasks_text(services, person)

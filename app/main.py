@@ -383,7 +383,14 @@ def recurring_job(runtime: RuntimeDep) -> dict[str, object] | JSONResponse:
         run = run_recurring(runtime.services())
     except SchemaError as error:
         return _job_error("recurring", error, runtime)
-    return {"job": "recurring", **run.model_dump()}
+    pruned = 0
+    try:  # daily: _outbox keeps 90 days (follow-up 5); never fails the job
+        from app import outbox
+
+        pruned = outbox.prune(runtime.store)
+    except Exception as error:
+        logger.error("outbox_prune_failed", extra={"error_type": type(error).__name__})
+    return {"job": "recurring", **run.model_dump(), "outbox_pruned": pruned}
 
 
 @jobs.post("/reminders", response_model=None)

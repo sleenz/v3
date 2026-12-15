@@ -519,6 +519,12 @@ def is_acknowledgement(text: str) -> bool:
     return bool(words) and len(words) <= 6 and all(w in _ACK_WORDS for w in words)
 
 
+NO_TASK_HINT = (
+    "I can't find the task for this thread, so nothing changed. Include the task ID "
+    "(e.g. G-0012) in your reply, or reply with one line such as: status G-0012"
+)
+
+
 def task_hint(task_id: str) -> str:
     """The answer to a message about a task that neither the AI nor the rules understood."""
     return "\n".join([
@@ -643,7 +649,7 @@ REMINDER_HELP = (
 
 
 def _staff_sender(store: Any, message: GmailMessage) -> Any:
-    return next((p for p in store.staff() if p.email.strip().lower() == message.sender_email), None)
+    return next((p for p in store.staff() if p.has_email(message.sender_email)), None)
 
 
 def is_signature_image(attachment: Attachment) -> bool:
@@ -701,10 +707,24 @@ def _propose_by_email(
     from app import replies
 
     files = _real_files(message)
+    email_id = message.id if files else ""
+    now = clock.now()
+    if command.name == "review" and not files and command.task_id:
+        # "reply review G-xxxx to send the same file again" after the question expired
+        earlier = replies.expired_review(store, person.name, command.task_id, now)
+        if earlier is not None:
+            try:
+                files = _real_files(gmail.get_message(earlier.email_id))
+                email_id = earlier.email_id if files else ""
+            except GmailAuthError:
+                raise
+            except Exception as error:
+                logger.error("expired_file_missing", extra={"error_type": type(error).__name__})
+    intake = intake and store.config().sender_allowed(message.sender_email)  # D16
     task = next((t for t in store.tasks() if t.id == command.task_id), None)
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
-                              email_id=message.id if files else "", intake=intake,
-                              thread_id=message.thread_id)  # fmt: skip
+                              email_id=email_id, intake=intake, thread_id=message.thread_id,
+                              before=replies.snapshot(task))  # fmt: skip
     reviewer = ""
     if command.name == "review" and task is not None:
         from app.route import default_reviewer
@@ -717,7 +737,8 @@ def _propose_by_email(
     if accepts_first(command, task, person.name):  # C11: the YES also accepts the task
         assert task is not None
         summary += f"\nYour YES also accepts {task.id} (Status {task.status} → In Progress)."
-    if replies.propose(store, person.name, "Email", pending, clock.now()):
+    if replies.propose(store, person.name, "Email", pending, now):
+        until = replies.confirm_expiry(now, store.config())
         cancel = (
             "Reply NO if this is a new request instead: it is then logged as one."
             if intake
@@ -726,7 +747,7 @@ def _propose_by_email(
         summary = summary.replace("\n", "\n  ")
         note = f"{extra}\n\n" if extra else ""
         text = (f"Reply YES to confirm (nothing has changed yet):\n  {summary}\n\n"
-                f"{note}{cancel} This waits 30 minutes.")  # fmt: skip
+                f"{note}{cancel} This waits until {until:%a %d %b %H:%M}.")  # fmt: skip
     else:
         text = "I can't hold this for your confirmation (the sheet has no _conversations tab "
         text += "yet). Nothing changed; ask the manager to run installServiceTabs()."
@@ -795,9 +816,9 @@ def _email_confirmation(
 
     store = services.store
     person = _staff_sender(store, message)
-    if person is None:
-        return False
     first = next((line for line in strip_noise(message.body_text).splitlines() if line.strip()), "")
+    if person is None:  # outside Staff: only "Is this a new request? Reply NEW"
+        return _outsider_new(gmail, services, message, first)
     convo = replies.pending_confirm(store, person.name, "Email", clock.now(), message.thread_id)
     if convo is None:  # nothing asked in this thread (C17: other threads keep their own)
         return _late_answer(gmail, services, message, person, first) or _stray_answer(
@@ -809,7 +830,8 @@ def _email_confirmation(
     if pending.name == NEW_REQUEST_PENDING:  # "reply NEW and it is logged as one" (C3)
         if NEW_REQUEST.match(first):
             result = _log_request(gmail, services, gmail.get_message(pending.message_id))
-            answer = f"Logged your email as a new request: {result.task_id}."
+            answer = (f"Logged your email as a new request: {result.task_id}." if result
+                      else request_refusal(store.config()))  # fmt: skip
         elif replies.is_no(first):
             answer = "OK, nothing was logged."
         else:
@@ -827,12 +849,28 @@ def _email_confirmation(
     if replies.is_no(first) and pending.intake:
         original = gmail.get_message(pending.message_id)
         result = _log_request(gmail, services, original)
-        _thread_reply(gmail, store, message, f"Nothing changed on {pending.task_id}. Logged "
-                      f"your email as a new request: {result.task_id}.", person.name,
-                      result.task_id or "", "command")  # fmt: skip
+        text = f"Nothing changed on {pending.task_id}. " + (
+            f"Logged your email as a new request: {result.task_id}."
+            if result
+            else request_refusal(store.config())
+        )
+        _thread_reply(gmail, store, message, text, person.name,
+                      (result.task_id if result else "") or "", "command")  # fmt: skip
     elif replies.is_no(first):
         _thread_reply(gmail, store, message, "Cancelled. Nothing changed.", person.name,
                       pending.task_id or "", "command")  # fmt: skip
+    elif replies.is_yes(first) and (
+        moved := replies.changed_since(
+            pending, next((t for t in store.tasks() if t.id == pending.task_id), None)
+        )
+    ):  # the task changed after the question: a late YES never overwrites it (section 32)
+        _thread_reply(gmail, store, message,
+                      f"{pending.task_id} changed after you were asked ({moved}), so nothing "
+                      "was saved. Send it again if you still want it.",
+                      person.name, pending.task_id or "", "command")  # fmt: skip
+        if pending.intake:
+            _modify(gmail, pending.message_id, [], [INBOX])
+        logger.info("stale_yes", extra={"task_id": pending.task_id})
     elif replies.is_yes(first):
         files: list[Attachment] = []
         if pending.email_id:
@@ -867,11 +905,39 @@ def _email_confirmation(
     return True
 
 
+def _outsider_new(
+    gmail: GmailClient, services: Services, message: GmailMessage, first: str
+) -> bool:
+    """An allowed sender outside Staff answers "Is this a new request? Reply NEW"."""
+    from app import replies
+
+    store = services.store
+    key = message.sender_email
+    convo = replies.pending_confirm(store, key, "Email", clock.now(), message.thread_id)
+    if convo is None or replies.Pending.load(convo.value).name != NEW_REQUEST_PENDING:
+        return False
+    pending = replies.Pending.load(convo.value)
+    if NEW_REQUEST.match(first):
+        result = _log_request(gmail, services, gmail.get_message(pending.message_id))
+        answer = (f"Logged your email as a new request: {result.task_id}." if result
+                  else request_refusal(store.config()))  # fmt: skip
+    elif replies.is_no(first):
+        answer = "OK, nothing was logged."
+    else:
+        return False
+    replies.drop_confirm(store, key, message.thread_id)
+    _thread_reply(gmail, store, message, answer, key, "", "command")
+    _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+    return True
+
+
 def _late_answer(
     gmail: GmailClient, services: Services, message: GmailMessage, person: Any, first: str
 ) -> bool:
-    """YES / NO after the 30 minutes (QA-B2): say so instead of filing it in Notes. A late NO
-    to a new email read as an update still logs that email as a request (D15)."""
+    """YES / NO to a question that expired (QA-B2): always the same clear answer, for a day after
+    it expired (the question is kept, so a second late YES gets it too). A review keeps its file:
+    "review G-xxxx" sends the same file again. A late NO to a new email read as an update still
+    logs that email as a request (D15)."""
     from app import replies
 
     store = services.store
@@ -879,18 +945,20 @@ def _late_answer(
     if old is None or not (replies.is_yes(first) or replies.is_no(first)):
         return False
     pending = replies.Pending.load(old.value)
+    task = pending.task_id or "it"
     if replies.is_no(first) and pending.intake:
         result = _log_request(gmail, services, gmail.get_message(pending.message_id))
-        text = f"Nothing changed on {pending.task_id}. Logged your email as a new request: "
-        text += f"{result.task_id}."
+        text = f"Nothing changed on {pending.task_id}. "
+        text += (f"Logged your email as a new request: {result.task_id}." if result
+                 else request_refusal(store.config()))  # fmt: skip
+        replies.drop_confirm(store, person.name, message.thread_id)
     else:
-        text = (
-            f"That question expired after {replies.CONFIRM_MINUTES} minutes, so nothing "
-            f"changed on {pending.task_id}. Send the update again if you still want it."
-        )
+        text = (f"That question expired ({old.expires_at:%a %d %b %H:%M}), so nothing changed on "
+                f"{task}. Send it again if you still want it.")  # fmt: skip
+        if pending.name == "review" and pending.email_id and pending.task_id:
+            text += f" Reply review {pending.task_id} to send the same file again."
         if pending.intake:
             _modify(gmail, pending.message_id, [], [INBOX])
-    replies.drop_confirm(store, person.name, message.thread_id)
     _thread_reply(gmail, store, message, text, person.name, pending.task_id or "", "command")
     _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
     logger.info("email_confirm_late", extra={"kind": pending.name})
@@ -973,6 +1041,7 @@ def _understood_email(
     sheet_url: str,
     new_email: bool = False,
     thread_kind: str = "",
+    seen: list[Any] | None = None,
 ) -> bool:
     """Read a Staff member's email as an update (AI first, rules as fallback, section 22 C) and
     act on it: a change waits for YES, a read is answered at once. False: nothing understood,
@@ -997,15 +1066,22 @@ def _understood_email(
         from app import ai_health
 
         ai_health.record(store, understood.ai_error)
+    if seen is not None:
+        seen.append(understood)
     kind, command = understood.kind, understood.command
     if kind in ("nothing", "request"):
         return False
     if new_email and task_id is None:
-        # no task ID typed: only the AI naming one of the person's own tasks counts
-        if kind not in ("change", "ask", "question") or understood.via != "ai":
+        # no task ID typed: only the AI's reading counts; a change or a question about one task
+        # must name one of the person's own tasks; "my tasks?", "which one?" and "help" are
+        # questions about their tasks, never requests
+        if understood.via != "ai":
             return False
-        if understood.guessed or understood.task_id not in {t.id for t in mine}:
-            return False
+        if kind in ("change", "ask", "question"):
+            if understood.guessed or understood.task_id not in {t.id for t in mine}:
+                return False
+        elif kind not in ("list", "help"):
+            return False  # "pick" (which task?) is answered by _question_email, with NEW
     keep = [] if new_email else [INBOX]  # a new email stays in the inbox until YES / NO
     if kind == "change" and command is not None and replies.needs_confirmation(command):
         _propose_by_email(gmail, store, message, person, command, intake=new_email)
@@ -1025,17 +1101,20 @@ def _understood_email(
     if kind == "question":
         task = next((t for t in all_tasks if t.id == understood.task_id), None)
         answer = replies.answer(task, staff, today)
-    elif kind in ("list", "pick"):
-        lines = [f"• {t.id} – {t.title} (due {t.due_date:%d %b})" if t.due_date
-                 else f"• {t.id} – {t.title}" for t in mine]  # fmt: skip
-        head = "Which task? Reply with its ID." if kind == "pick" else "Your open tasks:"
-        answer = "\n".join([head, *lines]) if lines else "You have no open tasks."
+    elif kind == "list":
+        from app.lifecycle import task_overview
+
+        answer = task_overview(person, all_tasks, today)
+    elif kind == "pick":
+        answer = which_task(person, all_tasks, today)
     elif kind == "ask":
         answer = ASK_BY_EMAIL.get(understood.step, REMINDER_HELP).format(
             task=understood.task_id or "G-0012"
         )
     elif kind == "help":
-        answer = REMINDER_HELP
+        from app.lifecycle import task_overview
+
+        answer = REMINDER_HELP + "\n\n" + task_overview(person, all_tasks, today)
     if not answer:
         return False
     _thread_reply(gmail, store, message, answer, person.name, understood.task_id or "",
@@ -1155,7 +1234,9 @@ def _task_message(
     _note_task(services, message, task)
     text = task_hint(task.id)
     offer = replies.Pending(NEW_REQUEST_PENDING, None, "", message.id, thread_id=message.thread_id)
-    if not tagged and replies.propose(store, person.name, "Email", offer, clock.now()):
+    may_request = store.config().sender_allowed(message.sender_email)  # D16
+    if not tagged and may_request and replies.propose(store, person.name, "Email", offer,
+                                                      clock.now()):  # fmt: skip
         text += "\n\nIf this email is a new request, reply NEW and it is logged as one."
     _thread_reply(gmail, store, message, text, person.name, task.id, "reply")
     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD] if not tagged else [UNREAD, INBOX])
@@ -1204,9 +1285,90 @@ def _staff_update(
         or store.config().ai_provider == "Off"
         or not my_tasks(person, all_tasks, store.staff())
     ):
+        return _question_email(gmail, services, message, person, None)
+    seen: list[Any] = []
+    if _understood_email(gmail, services, message, person, task_id, sheet_url, new_email=True,
+                         seen=seen):  # fmt: skip
+        return True
+    return _question_email(gmail, services, message, person, seen[0] if seen else None)
+
+
+def which_task(person: Any, all_tasks: list[Task], today: Any) -> str:
+    from app.lifecycle import task_overview
+
+    return "Which task? Reply with its ID.\n\n" + task_overview(person, all_tasks, today)
+
+
+def _offer_new_request(gmail: GmailClient, store: Any, message: GmailMessage, key: str,
+                       lead: str = "") -> bool:  # fmt: skip
+    """ "Is this a new request? Reply NEW to log it" (the NEW flow, section 30). The email stays
+    in the inbox until then; nothing is logged now."""
+    from app import replies
+
+    offer = replies.Pending(NEW_REQUEST_PENDING, None, "", message.id, thread_id=message.thread_id)
+    if not replies.propose(store, key, "Email", offer, clock.now()):
         return False
-    return _understood_email(gmail, services, message, person, task_id, sheet_url,
-                             new_email=True)  # fmt: skip
+    text = (lead + "\n\n" if lead else "") + "Is this a new request? Reply NEW to log it."
+    _thread_reply(gmail, store, message, text, key, "", "reply")
+    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD])
+    logger.info("new_request_offered")
+    return True
+
+
+def _question_email(
+    gmail: GmailClient, services: Services, message: GmailMessage, person: Any, understood: Any
+) -> bool:
+    """A new email from Staff that is not an update. Questions are never tasks: about their
+    tasks → every open task; about one task (named by title) → its status; unclear which task
+    → "Which task?"; unclear what they want → the help text (an allowed sender is asked
+    instead whether it is a new request: NEW logs it). Without Gemini's reading, an email that
+    names one of their task titles is never a new request: "Which task?". False: a request."""
+    from app import replies
+    from app.lifecycle import _mine, task_overview
+
+    store = services.store
+    text = strip_noise(message.body_text) or message.body_text or ""
+    first = replies.first_line(text) or message.subject or ""
+    today = clock.today()
+    all_tasks = [t for t in store.tasks() if t.id]
+    mine = _mine(all_tasks, person)
+    read_by_ai = understood is not None and understood.via == "ai"
+    asked = replies.looks_question(first) or (
+        understood is not None and understood.kind in ("list", "question", "ask", "pick", "help")
+    )
+    titles = replies.title_matches(f"{message.subject}\n{first}", mine)
+    picked = read_by_ai and understood.kind == "pick"  # Gemini: about a task, not which one
+    if picked or (not asked and titles and not read_by_ai):
+        # about one of their tasks, but which one is unclear (by Gemini, or without Gemini a
+        # title and no ID): never a request on its own. It may still be one ("prepare the ATMR
+        # report for Q4"): an allowed sender can reply NEW to log it, so none is lost (D15)
+        answer = which_task(person, all_tasks, today)
+        offer = replies.Pending(NEW_REQUEST_PENDING, None, "", message.id,
+                                thread_id=message.thread_id)  # fmt: skip
+        if store.config().sender_allowed(message.sender_email) and replies.propose(
+            store, person.name, "Email", offer, clock.now()
+        ):
+            answer += "\n\nIf this email is a new request, reply NEW and it is logged as one."
+        _thread_reply(gmail, store, message, answer, person.name, "", "reply")
+        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD])
+        logger.info("which_task_asked", extra={"n_matches": len(titles), "by_ai": read_by_ai})
+        return True
+    if not asked:
+        return False
+    if len(titles) == 1:
+        answer = replies.answer(titles[0], store.staff(), today)
+    elif titles or (replies.names_a_task(first) and not replies.asks_my_tasks(first)):
+        answer = which_task(person, all_tasks, today)
+    elif replies.asks_my_tasks(first):
+        answer = task_overview(person, all_tasks, today)
+    elif store.config().sender_allowed(message.sender_email):
+        return _offer_new_request(gmail, store, message, person.name)
+    else:
+        answer = REMINDER_HELP + "\n\n" + task_overview(person, all_tasks, today)
+    _thread_reply(gmail, store, message, answer, person.name, "", "reply")
+    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+    logger.info("question_answered", extra={"by_ai": read_by_ai})
+    return True
 
 
 def _raw_request(message: GmailMessage) -> RawRequest:
@@ -1226,7 +1388,11 @@ def _raw_request(message: GmailMessage) -> RawRequest:
 
 def _log_request(gmail: GmailClient, services: Services, message: GmailMessage) -> Any:
     """Log an email as a request after the person said it is not an update (section 24):
-    the row first, then the acknowledgement and the label (D15)."""
+    the row first, then the acknowledgement and the label (D15). None: the sender may not send
+    new requests (D16); nothing is logged."""
+    if not services.store.config().sender_allowed(message.sender_email):
+        _modify(gmail, message.id, [], [UNREAD, INBOX])
+        return None
     result = process_request(_raw_request(message), services)
     try:
         gmail.reply(message, acknowledgement_email(result, message),
@@ -1240,15 +1406,62 @@ def _log_request(gmail: GmailClient, services: Services, message: GmailMessage) 
     return result
 
 
-def _ignore_reason(message: GmailMessage, bot: str, config: AppConfig) -> str:
-    """Why a message becomes GRC/Ignored (a fixed code, never an address), or "" to process it."""
+def _ignore_reason(
+    message: GmailMessage, bot: str, config: AppConfig, staff: frozenset[str] = frozenset()
+) -> str:
+    """Why a message becomes GRC/Ignored (a fixed code, never an address), or "" to process it.
+    Staff are never ignored: their replies, commands and updates always count; whether they may
+    send a new request is decided later (`request_refusal`)."""
     if message.automatic:
         return "automatic"
     if message.sender_email == bot:
         return "sent_by_bot_mailbox"
+    if message.sender_email in staff:
+        return ""
     if not config.sender_allowed(message.sender_email):
         return "sender_not_allowed"
     return ""
+
+
+def staff_addresses(store: Any) -> frozenset[str]:
+    """Every address that belongs to someone in Staff."""
+    return frozenset(address for p in store.staff() for address in p.emails)
+
+
+def replies_looks_question(message: GmailMessage) -> bool:
+    from app import replies
+
+    text = strip_noise(message.body_text) or message.body_text or ""
+    return replies.looks_question(replies.first_line(text) or message.subject or "")
+
+
+def _may_log_request(store: Any, config: AppConfig, message: GmailMessage) -> bool:
+    """An allowed sender (D16), or a Manager or full-time staff member whose email assigns the
+    work: a PROMPT line, or their own note above a forward that asks for an assignment (decided
+    15 Dec 2026: full-time staff keep their PROMPT forwards). Interns never assign."""
+    if config.sender_allowed(message.sender_email):
+        return True
+    person = _staff_sender(store, message)
+    if person is None or not person.can_assign:
+        return False
+    from app.extract import prompt as sender_prompt
+    from app.extract.clean import unwrap_forward
+
+    unwrapped = unwrap_forward(message.body_text or "", message.sender_name, message.sender_email)
+    typed = (unwrapped.manager_note or "") if unwrapped.forwarded else (message.body_text or "")
+    found, _ = sender_prompt.split_prompt_lines(typed)
+    if found:
+        return True
+    return unwrapped.forwarded and bool(sender_prompt.note_as_prompt(unwrapped.manager_note or ""))
+
+
+def request_refusal(config: AppConfig) -> str:
+    """The answer to a Staff member who is not an allowed sender and sent a new request."""
+    return (
+        f"Only {config.request_senders} may send new requests to the GRC tracker, so this email "
+        "was not logged. Ask one of them to forward it to this mailbox. If it is about an existing "
+        "task, reply in that task's email or put its ID (e.g. G-0012) in the subject."
+    )
 
 
 def _email_command(
@@ -1264,9 +1477,7 @@ def _email_command(
     from app.lifecycle import CommandContext, run_command
 
     store = services.store
-    person = next(
-        (p for p in store.staff() if p.email.strip().lower() == message.sender_email), None
-    )
+    person = _staff_sender(store, message)
     if person is None:
         return False
     found = _TASK_SUBJECT.search(message.subject or "")
@@ -1384,7 +1595,28 @@ def process_inbox(
         # D16: an empty list allows nobody, so every message is ignored. Say so plainly.
         logger.warning("no_allowed_senders")
     bot = gmail.address()
+    staff = staff_addresses(services.store)
     run = InboxRun()
+    with outbox.one_read():  # _outbox read once per run (follow-up 5)
+        _each_message(gmail, services, limit, budget_seconds, monotonic, sheet_url, config,
+                      bot, staff, started, run)  # fmt: skip
+    logger.info("gmail_run", extra=_log_counts(run))
+    return run
+
+
+def _each_message(
+    gmail: GmailClient,
+    services: Services,
+    limit: int,
+    budget_seconds: float,
+    monotonic: Callable[[], float],
+    sheet_url: str,
+    config: AppConfig,
+    bot: str,
+    staff: frozenset[str],
+    started: float,
+    run: InboxRun,
+) -> None:
     for message_id in gmail.unread_inbox(limit):
         if monotonic() - started > budget_seconds:
             logger.info("run_budget_reached", extra={"budget_seconds": budget_seconds})
@@ -1392,7 +1624,7 @@ def process_inbox(
         run.messages += 1
         try:
             message = gmail.get_message(message_id)
-            reason = _ignore_reason(message, bot, config)
+            reason = _ignore_reason(message, bot, config, staff)
             if reason:
                 _modify(gmail, message.id, [IGNORED_LABEL], [UNREAD])
                 run.ignored += 1
@@ -1432,11 +1664,30 @@ def process_inbox(
                 task = next((t for t in map(services.store.task_by_source_id, logged) if t), None)
                 if task is not None:  # a reply in the request's own thread (C1)
                     _hint_or_note(gmail, services, message, task, REPLY_LABEL)
-                else:
+                else:  # its row is gone or its Source ID was changed: never silent
+                    _thread_reply(gmail, services.store, message, NO_TASK_HINT, "", "", "reply")
                     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                    logger.info("thread_task_missing")
                 run.replies += 1
                 continue
 
+            if (
+                fresh
+                and _staff_sender(services.store, message) is None
+                and _may_be_update(message)
+                and replies_looks_question(message)
+                and _offer_new_request(gmail, services.store, message, message.sender_email)
+            ):
+                run.replies += 1  # a question from an allowed sender: logged only on NEW
+                continue
+            if fresh and not _may_log_request(services.store, config, message):
+                # In Staff but not an allowed sender: answered, never logged (D16)
+                _thread_reply(gmail, services.store, message, request_refusal(config), "", "",
+                              "reply")  # fmt: skip
+                _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                logger.info("request_refused")
+                run.replies += 1
+                continue
             result = process_request(_raw_request(message), services)
         except (GmailAuthError, SchemaError):
             raise
@@ -1469,5 +1720,3 @@ def process_inbox(
             run.created += 1
         else:
             run.duplicates += 1
-    logger.info("gmail_run", extra=_log_counts(run))
-    return run

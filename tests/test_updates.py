@@ -190,7 +190,14 @@ def test_without_a_task_id_only_the_ai_naming_one_of_my_tasks_counts():
     first = add(ctx, "ATMR report")
     add(ctx, "Stress test")
     email(ctx, "m-1", "Laporannya udah setengah jalan")  # two tasks, the AI named none
-    assert len(requests(ctx)) == 1  # logged as a request, as before
+    assert not requests(ctx)  # section 32: about a task, which one unclear: "Which task?"
+    assert ctx.gmail.replies[-1][1].text.startswith("Which task? Reply with its ID.")
+    assert "reply NEW" in ctx.gmail.replies[-1][1].text
+    ctx = context(FakeAIProvider(reply=reading(intent="progress", progress=50)), ai_on=True)
+    add(ctx, "ATMR report")
+    add(ctx, "Stress test")
+    email(ctx, "m-1", "The ATMR report is half done")  # a title, but the AI named no task
+    assert not requests(ctx) and ctx.gmail.replies[-1][1].text.startswith("Which task?")
     ctx = context(
         FakeAIProvider(reply=reading(intent="progress", progress=50, task_id="G-0001")),
         ai_on=True,

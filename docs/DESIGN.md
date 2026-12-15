@@ -44,7 +44,7 @@ everyone. Every change is logged.
 | D13 | A weekday that does not match its date (e.g. "Rabu 06 November 2026" = Friday) keeps the written date as the deadline and adds a flag. Never silently change a deadline. |
 | D14 | Routing can match on **known contacts** (emails or full names) stored per Catalog row, as well as keywords. |
 | D15 | Failure never loses a request: an email is only labelled and archived after the row is written; a job retry is always safe (idempotent by `Source ID`). |
-| D16 | Only emails from **allowed senders** (Config `Allowed senders`: addresses or `@domain`) become tasks. Others get the label `GRC/Ignored` and no task. |
+| D16 | Only emails from **allowed senders** (Config `Allowed senders`: addresses or `@domain`) become tasks. Others get the label `GRC/Ignored` and no task. **Changed by section 31:** Staff are never ignored; a Staff member who is not an allowed sender is answered, not logged, when they send a new request. |
 | D17 | Cloud Run region: `asia-southeast1` (Singapore) while the AI Studio key is used. Hong Kong is not in the Gemini API's available regions; Singapore and Indonesia are. **(v1.2, decided at deploy)** The service runs in **`asia-southeast2` (Jakarta)** as `v2-git`. |
 | D18 | The Gemini API terms allow access only from an available region. A Singapore server serving Hong Kong staff is a grey area: **Compliance/IT must confirm before go-live**; the fallback is Vertex mode (Config switch), which Google recommends for unlisted regions. |
 
@@ -1200,3 +1200,81 @@ section 24 then allowed, logged as a new task (G-0009). End-to-end tests replay 
   date itself are previewed and refused only at YES; C19 an update read twice gets its preview
   twice. WhatsApp keeps its own handling of messages naming a task (not part of this change).
 
+## 31. Follow-ups from the routing evidence (15 Dec 2026)
+
+From the evidence pack of the main email path (dd9c634). One commit per item, each with
+end-to-end tests (`tests/test_e2e_followups.py`).
+
+- **Who may send requests (D16).** Pak Dicki's rule: only the GH GRC, the VP Finance and Risk
+  and the VP ICC send new requests. Config `Allowed senders` lists their addresses (an entry is
+  an exact address or `@domain`; comma, semicolon or line separated). Staff (the Staff tab,
+  `Email` or `Other emails`) are **never ignored**: replies, commands and updates always count. A
+  new request from a Staff member who is not an allowed sender is not logged; they get "Only
+  <Config `Who may send requests`> may send new requests to the GRC tracker, so this email was
+  not logged. Ask one of them to forward it …". The same holds for "reply NEW" and "NO, this is a
+  new request", and such a sender is never offered them. Anyone else not allowed is ignored
+  (GRC/Ignored), as before. A Manager or full-time staff member keeps their PROMPT forwards
+  (decided 15 Dec 2026): a new request from them is logged when it assigns the work (a PROMPT
+  line, or their own note above a forward asking for an assignment), and section 26 decides
+  whom they may assign. Interns never assign, so their PROMPT forwards are answered, not logged.
+- **No silence.** A reply in a request's own thread whose row is not found (deleted, or its
+  Source ID changed by hand) gets "I can't find the task for this thread, so nothing changed.
+  Include the task ID …". Optional Staff column `Other emails` (comma-separated): a person's
+  other addresses are the same person everywhere an address is matched to Staff.
+- **The YES window.** Config `Confirm window (minutes)`; blank (the default) = until Workday end
+  (19:00) on the next working day, holidays skipped. Previews say "This waits until <day time>".
+  An expired question is kept for one more day for everyone (`propose()` never drops another
+  person's expired row sooner), so a late YES always gets "That question expired (<when>), so
+  nothing changed on G-xxxx. Send it again if you still want it", a second late YES the same.
+  An expired review keeps its file: the answer adds "Reply review G-xxxx to send the same file
+  again", and `review G-xxxx` with no attachment within that day sends that file.
+- **Gemini calls.** Each kind of call has a client whose HTTP timeout equals its own limit (reply
+  8 s, request and PROMPT 20 s, PDFs 60 s, sheet edits 10 s), so a call that times out stops at
+  the HTTP level; the AI pool has 4 threads. One hanging call no longer blocks the next reply.
+- **`_outbox`.** One inbox run reads it once (rows it records are added to that copy); appending
+  to a service tab reads only its header row; the daily `/jobs/recurring` run (07:00) keeps 90
+  days and reports `outbox_pruned`.
+- **WhatsApp files email.** Its subject is "[GRC] G-xxxx – files", so a reply to it is about
+  that task.
+
+
+## 32. Questions are never tasks; a late YES never overwrites (15 Dec 2026)
+
+Asked by the owner on 15 Dec 2026. End-to-end tests in `tests/test_e2e_followups.py`
+(sections 7-10), each with Gemini up and down.
+
+- **A question from Staff is answered, never logged.** A new email (not a reply) from anyone in
+  Staff (interns included) is a question when Gemini reads it as `list`, `question` or `help`
+  (or as about a task without saying which), or when its first line ends with "?" or starts with
+  what / how / when / apa / kapan / gimana / berapa / status / tugas. Then:
+  - about their tasks ("what is my task for today?", "tugas saya apa?", "what do I have this
+    week"): **every open task** of theirs, sorted by due date, overdue and due today marked first
+    ("OVERDUE –", "DUE TODAY –"). `hari ini` / `today` still shows due today or overdue, and
+    adds "Other open tasks:" below;
+  - about one task, by ID or title (Gemini matches the title; without Gemini, the titles of the
+    person's own open tasks, at least two title words or the whole one-word title): its status;
+  - which task is unclear ("how's the report going?"): "Which task? Reply with its ID." and their
+    open tasks;
+  - what they want is unclear: the help text and their open tasks. An allowed sender (D16) gets
+    "Is this a new request? Reply NEW to log it." instead, and NEW logs the email (section 30).
+- **An allowed sender's question is not logged at once.** The same NEW question goes to an
+  allowed sender outside Staff (the VPs) whose new email looks like a question; NEW logs it,
+  NO answers "OK, nothing was logged.". A plain request from them is logged at once, as before.
+- **Gemini down: a title without an ID is never a request on its own.** A new email from Staff
+  that names one of their open tasks by title but no ID, and that Gemini did not read (down,
+  unsure, or `AI provider` Off), gets "Which task? Reply with its ID." and their open tasks. To an
+  allowed sender it adds "If this email is a new request, reply NEW and it is logged as one.", so
+  a real request that mentions a task title ("prepare the Q3 financial report format for Q4") is
+  not lost (D15). The same answer when Gemini reads an update but cannot tell which task.
+- **A late YES never overwrites.** A preview keeps the task's Status, Progress, Doer and Due date
+  (`_conversations` Pending `before`). If any of them changed before the YES (email) or Ya
+  (WhatsApp), nothing is saved: "G-xxxx changed after you were asked (Progress 40% → 80%), so
+  nothing was saved. Send it again if you still want it." (WhatsApp: "… sudah berubah sejak
+  ditanyakan (…), jadi tidak ada yang disimpan. Kirim lagi kalau masih perlu."). This covers a
+  task cancelled, done, reassigned, put on hold or updated by someone else after the preview.
+  Previews saved before this change have no `before` and are checked as before.
+- **Known limits.** The question words are a fixed list; a question without "?" that starts
+  otherwise ("Mau tanya soal laporan Q3") is a question only when Gemini reads it so. Title
+  matching without Gemini only knows the person's own open tasks: the Manager asking about
+  someone else's task by title without Gemini gets the help text or the NEW question, not its
+  status (`status G-xxxx` always works).
