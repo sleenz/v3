@@ -18,6 +18,7 @@ from app.drive import DriveStore, folder_name
 from app.extract import prompt as sender_prompt
 from app.extract import rules
 from app.extract.ai import PDFS_SKIPPED_FLAG, AIProvider, pdf_documents, read_prompt, run_ai
+from app.extract.attachments import MENTIONED_ATTACHMENT_FLAG, mentions_attachment
 from app.extract.clean import (
     Unwrapped,
     clean_text,
@@ -465,6 +466,10 @@ def process_request(raw: RawRequest, services: Services, today: date | None = No
         files = _files_note(raw)
         if raw.source == "Google Chat" and raw.attachments:
             flags.append("Chat attachments not stored (no file storage): email them to the bot")
+    if raw.source == "Email" and not raw.attachments:
+        said = "\n".join([light, unwrapped.manager_note or "", note])
+        if mentions_attachment(said):  # "see attached", but no file came through (section 33)
+            flags.append(MENTIONED_ATTACHMENT_FLAG)
 
     # 9. Route.
     routed = route(

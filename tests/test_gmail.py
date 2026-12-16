@@ -104,6 +104,40 @@ def test_parse_message():
     assert message.automatic is False
 
 
+def test_parse_message_keeps_content_id_and_disposition_and_unnamed_images():
+    """Section 33: the parts' Content-ID and Content-Disposition decide inline or attached; an
+    image part without a filename (some clients) is still a file."""
+    payload = gmail_json()
+    payload["payload"]["parts"] = [
+        {
+            "mimeType": "image/png",
+            "filename": "image001.png",
+            "headers": [
+                {"name": "Content-Disposition", "value": 'inline; filename="image001.png"'},
+                {"name": "Content-ID", "value": "<image001.png@01DC.AB>"},
+            ],
+            "body": {"data": b64(b"logo")},
+        },
+        {
+            "mimeType": "image/jpeg",
+            "filename": "photo.jpg",
+            "headers": [
+                {"name": "Content-Disposition", "value": 'attachment; filename="photo.jpg"'},
+                {"name": "Content-ID", "value": "<f_k3abc>"},
+            ],
+            "body": {"data": b64(b"photo")},
+        },
+        {"mimeType": "image/png", "filename": "", "body": {"data": b64(b"nameless")}},
+        {"mimeType": "image/gif", "filename": "", "body": {}},  # no data: not a file
+    ]
+    found = parse_message(payload, lambda *a: b"").attachments
+    assert [(a.filename, a.content_id, a.disposition) for a in found] == [
+        ("image001.png", "image001.png@01DC.AB", "inline"),
+        ("photo.jpg", "f_k3abc", "attachment"),
+        ("image-3.png", "", ""),
+    ]
+
+
 @pytest.mark.parametrize(
     ("headers", "sender", "automatic"),
     [

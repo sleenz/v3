@@ -268,3 +268,27 @@ email** to the bot (not a reply), and every one must leave **no new row** in Mas
 | Q8 | VP Finance and Risk (or VP ICC) | `Apa status laporan Q3?`, then reply `no` | "Is this a new request? Reply NEW to log it.", then "OK, nothing was logged." | the same | | |
 | Q9 | Doer | `Q3 financial report udah 70%` (no ID) | the 70% preview for that task, or "Which task?" if Gemini is unsure | "Which task? Reply with its ID." and their tasks; progress unchanged | | |
 | Q10 | Doer | Reply `G-xxxx 40` to the assignment email; before answering YES, set that task's Progress to 80% in the Sheet; then reply `YES` | "G-xxxx changed after you were asked (Progress …% → 80%), so nothing was saved. Send it again if you still want it."; Progress stays 80% | the same | | |
+
+## Images in requests (DESIGN section 33)
+
+Send each from the account named, as a **new email to the bot**, on the DEV sheet. "Image" means a
+small screenshot (under 30 KB, e.g. a cropped PNG) unless stated. Check the Manager's
+acknowledgement ("Files:" line), the Doer's assignment email, and the Master row (`Files`, `Flags`).
+Try the logo checks from each mail app your team really uses (Gmail web, Outlook, phone).
+
+| # | Who, from which account | Sends | Expected | Pass / Fail |
+|---|---|---|---|---|
+| I1 | Manager | `PROMPT: assign this to <Doer>…` and **attach** a small PNG screenshot (paperclip) | Acknowledgement "Files: In the original email in the GRC bot mailbox: <name>.png"; the Doer's assignment email has that PNG attached and its name on the Files line; Master `Files` lists it | |
+| I2 | Manager | The same, but **paste** the screenshot into the text (Ctrl+V) above the signature | The same as I1: the pasted image is a file | |
+| I3 | Manager (signature with a logo) | A PROMPT request with **no** image | "Files: none"; the Doer's email has no `image001.png`; Master `Files` empty; no `Mentioned attachment not found` flag | |
+| I4 | Manager (signature with a logo) | A PROMPT request with one attached PNG (any name, even `image001.png`) | Only the attached PNG is listed and sent, not the logo | |
+| I5 | Manager | A request that says "see attached" / "terlampir" / "lihat lampiran" but with **no** file | Flag `Mentioned attachment not found` in Master; the acknowledgement says "Heads-up: the email says something is attached, but no file came through…"; the Doer's email says "Note: …" | |
+| I6 | Manager | The same words **with** the file attached | No flag, no Heads-up, no Note | |
+| I7 | Manager (or anyone with a BRI footer "any attachment(s) … confidential") | A request with no attachment and only that footer | No flag | |
+| I8 | Doer | `files G-xxxx` for a task whose request had an image | A reply "Files for G-xxxx: <name>.png" with the image attached | |
+| I9 | Doer | Reply `review G-xxxx` with a small screenshot as the file; then `YES` | The preview names the screenshot; after YES the reviewer's email carries it | |
+| I10 | Manager | Reply to a bot email (quoted history below, each person's signature logo in it) | Nothing from the quoted history becomes a task file | |
+
+**Known limit:** a signature whose logo sits above the name, pasted with no signature block and no
+sign-off, still arrives as one extra file. If you see `image001.png` on the Files line, send the
+email's "Show original" headers (Content-Type, Content-Disposition, Content-ID of that part; no body).

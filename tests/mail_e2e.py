@@ -16,7 +16,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from email import message_from_bytes, policy
+from email import encoders, message_from_bytes, policy
 from email.header import Header
 from email.mime.application import MIMEApplication
 from email.mime.base import MIMEBase
@@ -74,10 +74,26 @@ class Person:
     def signature(self) -> str:
         return f"{self.name}\n{self.title}\nP {self.phone} | E {self.email}"
 
-    @property
-    def signature_html(self) -> str:
+    def signature_html(self, style: str = "gmail") -> str:
+        """The signature as a mail client writes it. `gmail`: inside Gmail's signature div, the
+        logo above the name. `outlook`: no marker, the logo below the name lines (the sign-off
+        "Best regards," is typed in the text). `bare`: no marker, the logo above the name, like
+        a pasted signature; nothing tells it from a picture, so it is kept."""
         lines = "<br>".join(escape(line) for line in self.signature.splitlines())
-        return f'<div><img src="cid:logo-{self.email}" width="96" height="24"><br>{lines}</div>'
+        if style == "outlook":
+            cid = f"image001.png@01DC{self.phone[-4:]}.AB12CD34"
+            return f'<p>{lines}</p><p><img src="cid:{cid}" width="96" height="24"></p>'
+        logo = f'<img src="cid:logo-{self.email}" width="96" height="24"><br>{lines}'
+        if style == "gmail":
+            return (
+                '<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">'
+                f'<div dir="ltr">{logo}</div></div>'
+            )
+        return f"<div>{logo}</div>"
+
+    @property
+    def logo_cid(self) -> str:
+        return f"image001.png@01DC{self.phone[-4:]}.AB12CD34"
 
 
 def staff(letter: str, title: str = "Analyst, Governance Risk and Compliance") -> Person:
@@ -153,14 +169,21 @@ def compose(
     quote_text: str = "",
     quote_html: str = "",
     signature: bool = True,
+    signature_style: str = "gmail",
+    pasted: tuple[tuple[str, str, bytes], ...] = (),
 ) -> bytes:
     """One email as Gmail web sends it: multipart/mixed (files) around multipart/related
-    (the signature logo) around multipart/alternative (plain + HTML)."""
+    (the signature logo and any screenshot pasted into the text) around multipart/alternative
+    (plain + HTML). `pasted` images sit in the text above the signature, as inline parts with a
+    Content-ID; `files` are regular attachments (Gmail gives those a Content-ID too)."""
     body_text = text.rstrip()
     body_html = '<div dir="ltr">' + "<br>".join(escape(x) for x in text.rstrip().splitlines())
+    pasted_ids = [f"ii_m{next(_counter):05d}" for _ in pasted]
+    for cid in pasted_ids:
+        body_html += f'<br><img src="cid:{cid}" alt="pasted" width="640" height="360"><br>'
     if signature:
         body_text += "\n\n" + sender.signature
-        body_html += "<br><br>" + sender.signature_html
+        body_html += "<br><br>" + sender.signature_html(signature_style)
     body_html += "</div>"
     if quote_text:
         body_text += "\n\n" + quote_text
@@ -169,15 +192,25 @@ def compose(
     alternative.attach(MIMEText(body_text + "\n", "plain", "utf-8"))
     alternative.attach(MIMEText(body_html, "html", "utf-8"))
     top: MIMEMultipart = alternative
-    if signature:
+    if signature or pasted:
         related = MIMEMultipart("related")
         related.attach(alternative)
-        logo = MIMEBase("image", "png", name="image001.png")
-        logo.set_payload(base64.b64encode(LOGO).decode("ascii"))
-        logo["Content-Transfer-Encoding"] = "base64"
-        logo["Content-ID"] = f"<logo-{sender.email}>"
-        logo["Content-Disposition"] = 'inline; filename="image001.png"'
-        related.attach(logo)
+        for cid, (name, mime, data) in zip(pasted_ids, pasted, strict=True):
+            maintype, _, subtype = mime.partition("/")
+            image = MIMEBase(maintype, subtype, name=name)
+            image.set_payload(base64.b64encode(data).decode("ascii"))
+            image["Content-Transfer-Encoding"] = "base64"
+            image["Content-ID"] = f"<{cid}>"
+            image["Content-Disposition"] = f'inline; filename="{name}"'
+            related.attach(image)
+        if signature:
+            logo = MIMEBase("image", "png", name="image001.png")
+            logo.set_payload(base64.b64encode(LOGO).decode("ascii"))
+            logo["Content-Transfer-Encoding"] = "base64"
+            cid = sender.logo_cid if signature_style == "outlook" else f"logo-{sender.email}"
+            logo["Content-ID"] = f"<{cid}>"
+            logo["Content-Disposition"] = 'inline; filename="image001.png"'
+            related.attach(logo)
         top = related
     if files:
         mixed = MIMEMultipart("mixed")
@@ -188,7 +221,11 @@ def compose(
                 MIMEBase(maintype, subtype))  # fmt: skip
             if maintype != "application":
                 part.set_payload(data)
+                encoders.encode_base64(part)  # as every mail client does
             part.add_header("Content-Disposition", "attachment", filename=name)
+            attachment_id = f"f_m{next(_counter):05d}"
+            part.add_header("X-Attachment-Id", attachment_id)  # as Gmail does ...
+            part.add_header("Content-ID", f"<{attachment_id}>")  # ... on every attachment
             mixed.attach(part)
         top = mixed
     top["From"] = formataddr((sender.name, sender.email))
@@ -409,13 +446,15 @@ class Mail:
 
     # --- people write ---
 
-    def send(self, sender: Person, subject: str, text: str, *, files=(), cc=()) -> Stored:
-        """A new email to the bot (no In-Reply-To): its own thread."""
-        raw = compose(sender, [BOT], subject, text, files=tuple(files), cc=tuple(cc))
+    def send(self, sender: Person, subject: str, text: str, *, files=(), cc=(),
+             **style) -> Stored:  # fmt: skip
+        """A new email to the bot (no In-Reply-To): its own thread. `style`: `signature_style`
+        and `pasted` (see `compose`)."""
+        raw = compose(sender, [BOT], subject, text, files=tuple(files), cc=tuple(cc), **style)
         return self.api.deliver(raw)
 
     def reply(self, sender: Person, original: Received, text: str, *, files=(),
-              subject: str | None = None, reply_all: bool = False) -> Stored:  # fmt: skip
+              subject: str | None = None, reply_all: bool = False, **style) -> Stored:  # fmt: skip
         """Gmail's Reply: "Re:" subject, In-Reply-To/References, the quoted history below."""
         quote_text, quote_html = _quote(original)
         new_subject = subject or (
@@ -426,7 +465,7 @@ class Mail:
         raw = compose(sender, [BOT], new_subject, text, files=tuple(files),
                       cc=cc if reply_all else (), in_reply_to=original.message_id,
                       references=original.references, quote_text=quote_text,
-                      quote_html=quote_html)  # fmt: skip
+                      quote_html=quote_html, **style)  # fmt: skip
         return self.api.deliver(raw)
 
     def forward(self, sender: Person, original: Stored, note: str) -> Stored:
