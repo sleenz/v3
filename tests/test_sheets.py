@@ -232,6 +232,56 @@ def test_append_task_updates_cached_load_and_tasks(store):
     assert store.task_by_source_id("msg-1") is not None
 
 
+def _with_canvas_helper(store, header: str = "Row", rows: int = 1000) -> None:
+    """A numbered helper column at AR (2..rows) so a Sheets canvas can bind to a fixed range."""
+    master = store.backend.tabs["Master"]
+    while len(master[0]) < 43:
+        master[0].append("")
+    master[0].append(header)
+    for row in master[1:]:
+        row += [None] * (44 - len(row))
+    for number in range(2, rows + 1):
+        if number - 1 < len(master):
+            master[number - 1][43] = number
+        else:
+            master.append([None] * 43 + [number])
+    store.load()
+
+
+@pytest.mark.parametrize("header", ["Row", "row", ""])
+def test_a_numbered_helper_column_does_not_push_new_tasks_to_row_1001(store, header):
+    """A helper column filled 2..1000 (a Sheets canvas "cushion") counted as data in every row, so
+    the next task went to row 1001, below the canvas. It is ignored when it is named Row or has no
+    header (live report, 16 Dec)."""
+    _with_canvas_helper(store, header)
+    saved, created = store.append_task(_task())
+    assert created and saved.id == "G-0001"
+    backend = store.backend
+    assert backend.raw("Master", 3, "ID") == "'G-0001"  # the row after the template row
+    assert len(backend.tabs["Master"]) == 1000  # nothing was added at the bottom
+    assert backend.tabs["Master"][2][43] == 3  # the helper number stayed
+    written = [c[1][0] for c in backend.calls if c[0] == "update"][-1]
+    assert written.endswith("3") and not written.split(":")[1].startswith("AR")  # AR not written
+    second, _ = store.append_task(_task(source_id="msg-2"))
+    assert backend.raw("Master", 4, "ID") == f"'{second.id}"
+    assert len([t for t in store.tasks()]) == 3
+
+
+def test_a_row_typed_by_hand_without_an_id_still_counts_as_used(store):
+    """Ignoring the helper column must not let the bot write over a half-typed row."""
+    _with_canvas_helper(store)
+    master = store.backend.tabs["Master"]
+    master[3][master[0].index("Title")] = "Typed by hand"  # sheet row 4, no ID yet
+    saved, _ = store.append_task(_task())
+    assert store.backend.raw("Master", 5, "ID") == f"'{saved.id}"
+    assert master[3][master[0].index("Title")] == "Typed by hand"
+
+
+def test_last_row_number_is_unchanged_without_the_option(store):
+    _with_canvas_helper(store)
+    assert store._tab("Master").last_row_number() == 1000  # other tabs keep the old reading
+
+
 def test_update_task(store):
     saved, _ = store.append_task(_task())
     store.update_task(saved.id, {"Status": "Not Started", "Notes": "+ ok"})

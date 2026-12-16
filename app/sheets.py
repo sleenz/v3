@@ -43,6 +43,8 @@ from app.models import (
 WRITE_LOCK = threading.RLock()
 
 MASTER = "Master"
+# Master columns that are not task data (a helper for a Sheets canvas): never make a row "used".
+HELPER_COLUMNS = frozenset({"Row"})
 LOADED_TABS = ("Master", "Staff", "Catalog", "LetterCodes", "Config", "_state", "_failures")
 
 DATE_COLUMNS = frozenset(
@@ -289,10 +291,22 @@ class TabData:
             record = {name: from_cell(name, row[i]) for i, name in enumerate(self.header) if name}
             yield offset + 2, record
 
-    def last_row_number(self) -> int:
-        """Sheet row number of the last non-blank row (1 = header only)."""
+    def last_row_number(self, ignore: Iterable[str] = (), headed_only: bool = False) -> int:
+        """Sheet row number of the last non-blank row (1 = header only).
+
+        `headed_only`: count only columns that have a header, and not those named in `ignore`.
+        Master uses it so a helper column (numbers 2..1000 for a Sheets canvas) does not make
+        every row look used and push new tasks below it."""
+        skip = {name.casefold() for name in ignore}
+        counted = [
+            index
+            for index, name in enumerate(self.header)
+            if not headed_only or (name and name.casefold() not in skip)
+        ]
         for offset in range(len(self.rows) - 1, -1, -1):
-            if any(cell not in (None, "") for cell in self.rows[offset]):
+            row = self.rows[offset]
+            cells = [row[i] for i in counted if i < len(row)] if headed_only else row
+            if any(cell not in (None, "") for cell in cells):
                 return offset + 2
         return 1
 
@@ -520,13 +534,25 @@ class SheetStore:
                 for _, record in master.records():
                     if str(record.get("Source ID", "")) == task.source_id:
                         return Task.model_validate(record), False
-            new_row = master.last_row_number() + 1
+            new_row = master.last_row_number(HELPER_COLUMNS, headed_only=True) + 1
             saved = task.model_copy(update={"id": self._next_id(master)})
             values = saved.model_dump(by_alias=True)
             values["Weight"] = self._weight_formula(master, new_row)
-            last_col = column_letter(len(master.header) - 1)
+            # write A..last data column only: a helper column (Row) is never touched
+            data_cols = [
+                i
+                for i, name in enumerate(master.header)
+                if name and name.casefold() not in {h.casefold() for h in HELPER_COLUMNS}
+            ]
+            width = max(data_cols) + 1
+            last_col = column_letter(width - 1)
             self._backend.update(
-                [(f"{quote_tab(MASTER)}!A{new_row}:{last_col}{new_row}", [master.encode(values)])]
+                [
+                    (
+                        f"{quote_tab(MASTER)}!A{new_row}:{last_col}{new_row}",
+                        [master.encode(values)[:width]],
+                    )
+                ]
             )
             self._after_append(saved)
             return saved, True
