@@ -42,7 +42,10 @@ def confirm_expiry(now: datetime, config: AppConfig) -> datetime:
     return datetime.combine(day, config.workday_end, tzinfo=now.tzinfo)
 
 
-YES_WORDS = frozenset({"ya", "yes", "y", "ok", "oke", "iya", "betul", "benar", "confirm", "setuju"})
+YES_WORDS = frozenset(
+    {"ya", "yes", "y", "ok", "oke", "okay", "okey", "yep", "yup", "sure", "iya", "betul", "benar",
+     "confirm", "setuju"}
+)  # fmt: skip
 NO_WORDS = frozenset({"batal", "no", "tidak", "cancel", "gak", "nggak", "jangan"})
 _HALF = re.compile(r"^(?:udah\s+|sudah\s+)?(?:setengah(?:\s+jalan)?|half(?:\s*way)?)$", re.I)
 _HELP = frozenset({"help", "bantuan", "menu", "/help", "tolong"})
