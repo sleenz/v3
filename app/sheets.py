@@ -538,9 +538,21 @@ class SheetStore:
             saved = task.model_copy(update={"id": self._next_id(master)})
             values = saved.model_dump(by_alias=True)
             values["Weight"] = self._weight_formula(master, new_row)
-            last_col = column_letter(len(master.header) - 1)
+            # write A..last data column only: a helper column (Row) is never touched
+            data_cols = [
+                i
+                for i, name in enumerate(master.header)
+                if name and name.casefold() not in {h.casefold() for h in HELPER_COLUMNS}
+            ]
+            width = max(data_cols) + 1
+            last_col = column_letter(width - 1)
             self._backend.update(
-                [(f"{quote_tab(MASTER)}!A{new_row}:{last_col}{new_row}", [master.encode(values)])]
+                [
+                    (
+                        f"{quote_tab(MASTER)}!A{new_row}:{last_col}{new_row}",
+                        [master.encode(values)[:width]],
+                    )
+                ]
             )
             self._after_append(saved)
             return saved, True

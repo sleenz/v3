@@ -1472,7 +1472,7 @@ not at the first empty row and not by ID). Now `append_task` calls
 `TabData.last_row_number(HELPER_COLUMNS, headed_only=True)`: only columns that have a header and
 are not named `Row` count, so the helper (named `Row`, or with no header at all) is ignored. A row
 typed by hand without an ID but with data in a real column still counts, so the bot never writes
-over it. The bot never writes into AR (a `None` cell is skipped by the Sheets API [Likely]).
+over it. The bot never writes into AR either: the new row is written from A to the last data column only, so nothing depends on the Sheets API skipping empty cells.
 Limits: a helper column with any other header name still counts (add it to `HELPER_COLUMNS`); the
 canvas range is fixed, so the 1000th task row is not shown. Reads were never affected: `tasks()`
 keeps only rows with an ID.

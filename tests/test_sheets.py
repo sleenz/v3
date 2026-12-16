@@ -260,6 +260,8 @@ def test_a_numbered_helper_column_does_not_push_new_tasks_to_row_1001(store, hea
     assert backend.raw("Master", 3, "ID") == "'G-0001"  # the row after the template row
     assert len(backend.tabs["Master"]) == 1000  # nothing was added at the bottom
     assert backend.tabs["Master"][2][43] == 3  # the helper number stayed
+    written = [c[1][0] for c in backend.calls if c[0] == "update"][-1]
+    assert written.endswith("3") and not written.split(":")[1].startswith("AR")  # AR not written
     second, _ = store.append_task(_task(source_id="msg-2"))
     assert backend.raw("Master", 4, "ID") == f"'{second.id}"
     assert len([t for t in store.tasks()]) == 3
