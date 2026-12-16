@@ -1462,3 +1462,17 @@ section 22 C (every AI reading waited for YES) and reverses decision 9 and secti
   confidence for these phrases is unchecked until LIVE_TEST H1–H12. A wrongly-read approve or
   return now reaches people before anyone checks it; UNDO and its withdrawal notice are the
   remedy, and by then the Doer may have acted on the first notice.
+
+## 37. A helper column on Master (live report, 16 Dec 2026)
+
+A numbered helper column (`Row`, 2..1000, at `Master!AR`) lets a Sheets canvas bind to a fixed
+range. Before this change every row with a number in AR counted as used, so the next task was
+written to row 1001 (`SheetStore.append_task` appends after the last row with any non-blank cell,
+not at the first empty row and not by ID). Now `append_task` calls
+`TabData.last_row_number(HELPER_COLUMNS, headed_only=True)`: only columns that have a header and
+are not named `Row` count, so the helper (named `Row`, or with no header at all) is ignored. A row
+typed by hand without an ID but with data in a real column still counts, so the bot never writes
+over it. The bot never writes into AR (a `None` cell is skipped by the Sheets API [Likely]).
+Limits: a helper column with any other header name still counts (add it to `HELPER_COLUMNS`); the
+canvas range is fixed, so the 1000th task row is not shown. Reads were never affected: `tasks()`
+keeps only rows with an ID.

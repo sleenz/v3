@@ -354,3 +354,13 @@ row: from 0.70 the answer has no "Reply YES"; 0.50 to under 0.70 shows the previ
 
 Write down the confidence Gemini gave for H1, H2, H4, H7 and H11. If a clear phrase comes in under
 0.70, tell me: the bar is then too high (or the prompt too cautious), and this table shows it.
+
+## Helper column on Master (DESIGN section 37)
+
+On the DEV sheet only: put numbers 2..1000 in `Master!AR` (header `Row`).
+
+| # | Who | Does | Expected | Pass / Fail |
+|---|---|---|---|---|
+| J1 | Anyone allowed | Send a new request | The new task is on the row right after the last task, **not** row 1001; `AR` is untouched on that row | |
+| J2 | Anyone allowed | Send a second request | The row after that; Weight formula filled; IDs run on | |
+| J3 | Manager | Type a Title by hand in the next free row (no ID), then send a request | The request goes to the row **below** the hand-typed one, which is unchanged | |
