@@ -1345,3 +1345,75 @@ Found in the Phase 4/5 stories (PR #12 report) and fixed here. No change to who 
 - **C16: punctuation after the verb.** `revisi, totalnya salah` is the same command as
   `revisi totalnya salah` (`, ; :` are ignored after the verb). Bare commands with extra words
   (`approve, thanks`) are still not commands.
+
+## 35. Speed, one YES, typed commands at once, real examples (live report G-0016, 16 Dec 2026)
+
+Reported on 16 Dec: replies took about 2 minutes, a review preview came twice after "Yes!",
+`return G-0016 <…>` kept its brackets, and "Submitted g-0016 via whatsapps" / "Already submitted
+via whatsapp" were not read. Production logs were not available to this work, so the causes below
+are from the code and from replays on the test harness, and say how sure they are.
+
+**1. Speed.**
+- *Measured here.* One preview message cost 19 Sheet API calls and the YES 28 (8 of each were
+  `sheet_titles`, "does this tab exist?"). `SheetStore._has_tab` now remembers that a tab exists
+  for 60 s (a missing tab is never remembered, so a tab added later is seen at once): 12 and 19
+  calls. About 3 s saved per message [Guessing: from call counts, not timed live].
+- *Not confirmed.* The probable cause of two minutes is a push arriving while an earlier run
+  (e.g. Gemini reading a PDF, up to 60 s × 2 tries) holds the one-run lock (`INBOX_RUNS`): the
+  push then waits for it [Likely]. Cold start (min-instances 0) and Pub/Sub delay are [Guessing].
+  The backup run (every 10 minutes) cannot explain 2 minutes by itself.
+- *Logs added* (no message text, names or addresses): `message_timeline` (`duration_ms`,
+  `sheet_calls`, `age_s` = how old the mail was when processing began), `gmail_run_start`
+  (`job_is_push`, `push_wait_ms`, `process_age_s`), `gmail_push_deferred` (a push found the run
+  lock busy), `sheets_backoff` (`status`, `attempt`, `wait_s`). Pull these for the G-0016
+  messages: a large `age_s` with a small `duration_ms` means the wait was before our code (push or
+  cold start); a large `duration_ms` with `ai_reply_call` latency means Gemini.
+- *Not changed:* `deploy.sh` still has `--min-instances 0`. See the cost note in the PR.
+
+**2. One YES, one result.** "Yes!" was already read as YES. The second preview came from the
+review message being read twice (its label change failed or lagged); the C19 check (section 34)
+stops that, and the replay `test_a_yes_does_not_bring_a_second_preview…` reproduces the live order
+on the code before it. Whether the live revision had C19 is unconfirmed. `okay, okey, yep, yup,
+sure` were added to `YES_WORDS` (`yes pls`, `ok yes`, `ya sudah`, `iya` were already read).
+
+**3. A typed command is applied at once (replaces "preview + YES" for these).**
+- Applies when the rules read a fixed command **with its task ID typed** (`review G-0016`,
+  `approve G-0016`, `return G-0016 notes`, `submitted G-0016 …`, `G-0016 70`, `blocked G-0016 …`,
+  `extension G-0016 date`, `approve extension G-0016`, `assign G-0016 to Name`, …). The answer
+  says what changed. Plain words read by the AI, and commands without an ID, still get the
+  before → after preview and YES.
+- *Guards:* a command line longer than 400 characters stays a preview; a verb that takes free text
+  (`blocked`, `return`, `note`…) followed by more than four words of value stays a preview, and so
+  does a NEW email whose body has sentence-like content below the command line (otherwise a
+  request that happens to start with "Review G-0001 again with the new circular…" would be
+  executed instead of logged, and the NO → request path of section 30 would be lost).
+- *All permission and state checks run before anything is applied* (`lifecycle.refusal`, section
+  34) and a refusal is the whole answer: C13 and C14 are closed by this. `review` with no file
+  anywhere (this message, the open question, a link) is refused: "Attach the file to review
+  G-0016…".
+- *UNDO.* The reply ends "Reply UNDO within 24 hours to reverse it." **Deviation from the request,
+  for the owner to confirm:** `approve`, `return` and the extension decisions already tell other
+  people (the Doer, the Manager) and are `NO_UNDO` since decision 9, so their reply says "This
+  can't be undone (the people it concerns were already told)." instead of promising an UNDO that
+  would refuse.
+- Same on WhatsApp (`wa_ui` / `whatsapp._run_now`).
+
+**4. Placeholders.** `commands.unwrap` removes one pair of surrounding `< >` from a command's value
+(`return G-0016 <tolong update …>` → notes `tolong update …`) and treats a template word alone
+(`<reason>`, `<how and when>`, `<what to change>`, `<alasan>`, `<nama>` …) as no value. No bot email
+shows a placeholder any more: `return G-0016 fix the totals on page 3`, `submitted G-0016 via email
+today 15:00`, `blocked G-0016 waiting for finance data`, `assign G-0016 to Budi` (a fake name; the
+text is the same for everyone). Test: `test_no_email_the_bot_sends_shows_a_template_placeholder`.
+
+**5. Submission wording.** Task IDs were already case-insensitive. Lead-in words (`already`, `udah`,
+`sudah`, `I've`, `just`, `ok`, `ya`…) are skipped, **only when a submission verb follows**
+(`submitted`, `submit`, `dikirim`, `terkirim`), so no other command changes meaning. In an
+Approved task's thread, with no ID, "Already submitted via whatsapp" is a preview "Approved → Done:
+submitted by WhatsApp, <email's time>" and YES saves it. Method words: `whatsapp(s), whatsap, watsap,
+watsapp, wasap, wa, w/a, wapp`; `email(s), e-mail, e mail, mail, gmail`; `hardcopy, hard copy,
+hard-copy`; `portal`; `fax`. No date or time means the email's time. Only a text with no method at
+all asks "how and when".
+
+**Limits.** The AI's reading of these phrases is covered by a scripted reader; real Gemini is
+unchecked until LIVE_TEST G1–G12 are run. A method not in the list (e.g. "telegram") is not
+guessed: the bot asks.
