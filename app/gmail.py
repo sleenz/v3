@@ -739,6 +739,13 @@ def _propose_by_email(
                 logger.error("expired_file_missing", extra={"error_type": type(error).__name__})
     intake = intake and store.config().sender_allowed(message.sender_email)  # D16
     task = next((t for t in store.tasks() if t.id == command.task_id), None)
+    if task is not None:  # C13/C14: a change that would be refused is answered now, no preview
+        from app.lifecycle import refusal
+
+        problem = refusal(command, task, person, store.staff(), clock.today())
+        if problem:
+            _thread_reply(gmail, store, message, problem, person.name, task.id, "reply")
+            return
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
                               email_id=email_id, intake=intake, thread_id=message.thread_id,
                               before=replies.snapshot(task))  # fmt: skip

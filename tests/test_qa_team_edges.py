@@ -386,10 +386,9 @@ def test_support_by_email_progress_needs_yes_review_is_refused():
     gmail.add("m-rev", sender_email="staff.a@example.com", subject="review",
               body_text=f"review {task.id}")  # fmt: skip
     process_inbox(gmail, services)
-    gmail.add("m-rev-yes", thread_id="thread-m-rev", sender_email="staff.a@example.com",
-              subject="Re: review", body_text="YES")  # fmt: skip
-    process_inbox(gmail, services)
+    # C13: the refusal comes at once, with no preview to say YES to
     assert "only Staff P can do that" in gmail.replies[-1][1].text
+    assert "Reply YES" not in gmail.replies[-1][1].text
     assert current(services, task.id).status == "In Progress"
 
 

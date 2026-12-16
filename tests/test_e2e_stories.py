@@ -371,7 +371,6 @@ def test_story5_with_gemini_down_plain_words_get_a_hint(mail):
     gets_a_hint(mail, C, accepted(mail, "down"), "minta mundur ke Senin")
 
 
-@xfail(C14)
 def test_story5_asking_for_the_due_date_itself_is_answered_at_once(mail):
     ask = accepted(mail, "up")  # due Friday 04 Dec 2026
     sent = says(mail, C, ask, "minta mundur ke Jumat", "up", intent="extension",
@@ -560,7 +559,7 @@ def test_story10_support_may_update_progress(mail, ai):
     assert mail.task("G-0001").progress == "0.6"
 
 
-@pytest.mark.parametrize("ai", [pytest.param(a, marks=xfail(C13)) for a in AIS])
+@pytest.mark.parametrize("ai", AIS)
 def test_story10_support_cannot_send_for_review(mail, ai):
     accepted(mail, ai)
     mail.store.update_task("G-0001", {"Support": "Staff M"})
