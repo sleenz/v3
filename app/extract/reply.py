@@ -3,7 +3,7 @@
 The AI gets the masked message, the sender's role, their open tasks, the task the message is
 linked to (WhatsApp reply or email thread) and today's date, and returns strict JSON
 (`ReplyReading`). Its output is checked here: a task ID it was not given, a progress outside
-0–100 or a date in the past is dropped, and a confidence under 0.6 counts as no answer. The
+0–100 or a date in the past is dropped, and a confidence under 0.5 counts as no answer. The
 caller then falls back to the deterministic parser (`app/commands.py`).
 
 Logged per call: provider, model, prompt version, latency, confidence and whether the caller
@@ -29,7 +29,7 @@ PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "reply_v3.md"
 PROMPT_VERSION = "reply_v3"  # v2: `submitted` (section 28); v3: `approve`, `return` (C9)
 TIMEOUT_SECONDS = 8.0
 TRIES = 2  # one retry
-MIN_CONFIDENCE = 0.6
+MIN_CONFIDENCE = 0.5  # under this the reading counts as no answer; from 0.70 it is applied at once
 MAX_MESSAGE_CHARS = 2000
 
 Intent = Literal[
@@ -123,7 +123,7 @@ def read_reply(
     tries: int = TRIES,
 ) -> ReplyReading | None:
     """The AI's reading, or None when the caller must fall back to the rules: AI off, a failure
-    or timeout (after one retry), invalid JSON, or confidence under 0.6. Never raises."""
+    or timeout (after one retry), invalid JSON, or confidence under 0.5. Never raises."""
     from app import ai_health
 
     reader = getattr(provider, "read_reply", None)

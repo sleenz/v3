@@ -52,7 +52,7 @@ DOCX = Attachment(
 
 def reading(**values) -> dict:
     base = {"task_id": None, "intent": "unknown", "progress": None, "note": None,
-            "requested_date": None, "reply_to_user": "ok", "confidence": 0.9}  # fmt: skip
+            "requested_date": None, "reply_to_user": "ok", "confidence": 0.65}  # fmt: skip
     return {**base, **values}
 
 
@@ -520,7 +520,7 @@ def test_a_new_email_naming_an_old_task_gets_a_hint_and_new_logs_it(intent):
     "ai",
     [
         FakeAIProvider(reply=reading(intent="progress", progress=50, task_id="G-0001",
-                                     confidence=0.5)),
+                                     confidence=0.4)),
         FakeAIProvider(reply=RuntimeError("location not supported")),
         FakeAIProvider(reply="not json at all"),
         FakeAIProvider(reply=reading(intent="progress", progress=50, task_id="G-0099")),

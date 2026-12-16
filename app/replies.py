@@ -28,6 +28,9 @@ from app.models import CONVERSATIONS, AppConfig, Channel, Conversation, StaffMem
 from app.sheets import SchemaError, SheetStore
 
 Kind = Literal["change", "ask", "pick", "question", "list", "help", "request", "nothing", "now"]
+AT_ONCE_CONFIDENCE = (
+    0.70  # from here an AI reading of a reply in a task's thread is applied at once
+)
 KEEP_EXPIRED = timedelta(days=1)  # an expired question is kept this long for a clear late answer
 
 
@@ -134,6 +137,7 @@ def _from_reading(
     tasks: dict[str, Task],
     has_files: bool,
     thread_kind: str = "",
+    sure_of_task: bool = False,
 ) -> Understanding:
     intent = reading.intent
     via: Literal["ai"] = "ai"
@@ -183,7 +187,17 @@ def _from_reading(
             command = Command("return", task_id, note)
     else:  # note
         command = Command("note", task_id, note)
-    return Understanding("change", command, task_id, via, ai_text=reading.reply_to_user)
+    # a confident reading of a reply that is in the task's own thread (or names its ID) needs no
+    # YES: the answer says what changed and UNDO takes it back. A note stays as it was.
+    at_once = (
+        sure_of_task
+        and reading.confidence >= AT_ONCE_CONFIDENCE
+        and needs_confirmation(command)
+        and command.name != "note"
+    )
+    return Understanding(
+        "now" if at_once else "change", command, task_id, via, ai_text=reading.reply_to_user
+    )
 
 
 # Commands the reply reader has no intent for: always read by the rules (C9).
@@ -227,7 +241,10 @@ def understand(
         )
     if reading is not None:
         named_task = known or reading.task_id
-        understood = _from_reading(reading, named_task or single, tasks, has_files, thread_kind)
+        understood = _from_reading(
+            reading, named_task or single, tasks, has_files, thread_kind,
+            sure_of_task=known is not None,
+        )  # fmt: skip
     else:
         named_task = known
         understood = _by_rules(text, known, single, tasks, has_files)

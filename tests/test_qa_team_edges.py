@@ -645,7 +645,7 @@ def test_a_supporters_new_email_no_logs_the_request_even_when_the_reply_fails():
     services, gmail = make(ai=task_ai, **{"AI provider": "Gemini API key"})
     task = add(services)
     task_ai.reply = {"task_id": task.id, "intent": "progress", "progress": 60, "note": None,
-                     "requested_date": None, "reply_to_user": "ok", "confidence": 0.9}  # fmt: skip
+                     "requested_date": None, "reply_to_user": "ok", "confidence": 0.65}  # fmt: skip
     gmail.add("upd-1", sender_email="staff.a@example.com", subject="weekly note",
               body_text="the stress test is about 60% done now")  # fmt: skip
     process_inbox(gmail, services)

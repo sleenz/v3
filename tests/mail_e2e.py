@@ -270,7 +270,7 @@ AI_RESULT = {
     "language": "en",
 }
 UNKNOWN = {"task_id": None, "intent": "unknown", "progress": None, "note": None,
-           "requested_date": None, "reply_to_user": "", "confidence": 0.9}  # fmt: skip
+           "requested_date": None, "reply_to_user": "", "confidence": 0.65}  # fmt: skip
 
 
 # The reply reader's intents (prompts/reply_v2.md) for the commands it has one for. Reviewer and

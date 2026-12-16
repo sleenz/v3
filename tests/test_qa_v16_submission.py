@@ -399,7 +399,7 @@ def test_typed_command_by_email_applies_at_once_and_proof_is_kept():
 def test_ai_reading_of_plain_words_by_email():
     ai = FakeAIProvider(reply={"task_id": None, "intent": "submitted", "progress": None,
                                "note": "lewat portal OJK tadi jam 2", "requested_date": None,
-                               "reply_to_user": "ok", "confidence": 0.9})  # fmt: skip
+                               "reply_to_user": "ok", "confidence": 0.65})  # fmt: skip
     services = make(ai=ai)
     gmail = FakeGmailClient()
     task_id = add(services)

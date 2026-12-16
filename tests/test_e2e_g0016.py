@@ -133,7 +133,7 @@ def test_the_refusal_comes_before_anything_is_applied(mail):
 
 def test_plain_words_read_by_the_ai_still_get_a_preview_and_wait_for_yes(mail):
     ask = world(mail)
-    mail.ai.reads(intent="progress", progress=60, confidence=0.9)
+    mail.ai.reads(intent="progress", progress=60, confidence=0.65)
     mail.later(1)
     sent = mail.reply(P, ask, "udah 60% tinggal formatting")
     mail.run("push")
