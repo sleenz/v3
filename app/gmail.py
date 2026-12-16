@@ -849,6 +849,11 @@ def _email_confirmation(
             gmail, services, message, person, first
         )
     pending = replies.Pending.load(convo.value)
+    if pending.message_id == message.id:
+        # C19: this very message asked the question and was read again (its label change had
+        # failed). Its preview is already out: label it, do not drop the question or ask twice.
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+        return True
     if pending.thread_id and message.thread_id != pending.thread_id:
         return False  # an answer counts only in the thread that asked (a forged sender: QA6-C1)
     if pending.name == NEW_REQUEST_PENDING:  # "reply NEW and it is logged as one" (C3)

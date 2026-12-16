@@ -228,7 +228,6 @@ def test_an_update_read_twice_changes_once(mail, first, again):
     assert state(mail)["G-0001"] == ("In Progress", "0.7") and len(progress_rows(mail)) == 1
 
 
-@xfail(C19)
 def test_an_update_read_twice_gets_one_preview(mail):
     ask, _ = world(mail)
     mail.later(1)
