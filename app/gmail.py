@@ -28,6 +28,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from app import clock, outbox
+from app.extract.attachments import signature_logos
 from app.extract.clean import strip_noise
 from app.models import (
     AppConfig,
@@ -64,7 +65,6 @@ IGNORED_LABEL = "GRC/Ignored"
 REPLY_LABEL = "GRC/Reply"
 COMMAND_LABEL = "GRC/Command"  # v1.4: a reply whose first line was a task command
 _TASK_SUBJECT = re.compile(r"\[GRC\]\s+(G-\d+)\b")
-SIGNATURE_IMAGE_BYTES = 100 * 1024  # small inline images (logos) are not proof files
 FAILED_LABEL = "GRC/Failed"
 UNREAD, INBOX = "UNREAD", "INBOX"  # Gmail system labels
 MAX_FAILURES = 3
@@ -212,12 +212,27 @@ def parse_message(
         mime = part.get("mimeType", "")
         filename = part.get("filename") or ""
         body = part.get("body", {})
+        part_headers = {h["name"].lower(): h["value"] for h in part.get("headers", []) or []}
+        content_id = part_headers.get("content-id", "").strip().strip("<>").strip()
+        has_data = bool(body.get("attachmentId") or body.get("data"))
+        if not filename and mime.startswith("image/") and has_data:
+            # an inline image some clients send without a name: still a file (D15)
+            filename = f"image-{len(attachments) + 1}.{mime.partition('/')[2] or 'png'}"
         if filename:
             if body.get("attachmentId"):
                 data = fetch_attachment(message["id"], body["attachmentId"])
             else:
                 data = _b64(body.get("data", ""))
-            attachments.append(Attachment(filename=filename, mime=mime, data=data))
+            disposition = part_headers.get("content-disposition", "").split(";")[0].strip().lower()
+            attachments.append(
+                Attachment(
+                    filename=filename,
+                    mime=mime,
+                    data=data,
+                    content_id=content_id,
+                    disposition=disposition,
+                )
+            )
         elif mime == "text/plain" and not text:
             text = _text(part)
         elif mime == "text/html" and not html:
@@ -437,11 +452,9 @@ class GoogleGmailClient:
             except Exception as error:  # e.g. the original was deleted by hand
                 logger.warning("task_file_missing", extra={"error_type": type(error).__name__})
                 continue
-            for attachment in message.attachments:
+            for attachment in _real_files(message):  # not a signature logo (section 33)
                 key = (attachment.filename, attachment.size)
-                if is_signature_image(attachment):
-                    continue  # the logo in someone's signature (M1)
-                if attachment.data and key not in seen:
+                if key not in seen:
                     seen.add(key)
                     files.append(attachment)
         return files
@@ -652,14 +665,18 @@ def _staff_sender(store: Any, message: GmailMessage) -> Any:
     return next((p for p in store.staff() if p.has_email(message.sender_email)), None)
 
 
-def is_signature_image(attachment: Attachment) -> bool:
-    """A small image (a logo in a signature), not a file (v1.4 F2)."""
-    return attachment.mime.startswith("image/") and attachment.size < SIGNATURE_IMAGE_BYTES
-
-
 def _real_files(message: GmailMessage) -> list[Attachment]:
-    """Attachments that are files, not signature images (v1.4 F2)."""
-    return [a for a in message.attachments if a.data and not is_signature_image(a)]
+    """Attachments that are files: everything except a signature logo (DESIGN section 33).
+    An image is dropped only when clearly a logo; any doubt keeps it."""
+    found = signature_logos(
+        message.attachments,
+        message.body_html,
+        message.subject,
+        message.body_text,
+        message.sender_name,
+    )
+    logos = {id(a) for a in found}
+    return [a for a in message.attachments if a.data and id(a) not in logos]
 
 
 def _thread_reply(

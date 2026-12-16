@@ -79,6 +79,8 @@ class Attachment(BaseModel):
     filename: str
     mime: str
     data: bytes = Field(repr=False)
+    content_id: str = ""  # email: the part's Content-ID (what the HTML's `cid:` points at)
+    disposition: str = ""  # email: "attachment", "inline" or "" (the part's Content-Disposition)
 
     @property
     def size(self) -> int:
