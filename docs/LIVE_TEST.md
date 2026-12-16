@@ -331,3 +331,26 @@ undone" instead). Plain words and commands without an ID still get the preview a
 
 Timing target: the answer arrives within 30 seconds of sending. Write down the send and answer
 times for G1, G3 and G8 and report them; this is the only way to see whether the target is met.
+
+## No gap: at once, undo, corrected file (DESIGN section 36)
+
+Run on the DEV sheet with real Gemini. Note the confidence in the log line `ai_reply_call` for each
+row: from 0.70 the answer has no "Reply YES"; 0.50 to under 0.70 shows the preview.
+
+| # | Who, from which account | Sends | Expected | Pass / Fail |
+|---|---|---|---|---|
+| H1 | Doer | Reply to the assignment with the file: `sudah selesai, tolong dicek` | One answer "G-xxxx sent to <Reviewer> for review (file: …). Reply UNDO within 24 hours to reverse it." No YES. The reviewer has the email with the file | |
+| H2 | Doer, right after H1 | Reply with the corrected file: `eh salah, ini file yang benar` | "the file under review is now <new file>. <Reviewer> is told it replaces the earlier one." Reviewer gets "sent a corrected file … replaces the one sent before" with the new file; status still In Review | |
+| H3 | Doer | `review G-xxxx` with no file, while In Review | "already In Review … To replace the file, send review G-xxxx with the corrected file; to take it back, reply UNDO." Nothing changes | |
+| H4 | Reviewer | Reply to the corrected email: `ok approved` | "G-xxxx approved. <Doer> is told. Reply UNDO within 24 hours…" Doer gets the approved email | |
+| H5 | Reviewer | `UNDO` | Status back In Review; Doer gets "approval withdrawn" | |
+| H6 | Reviewer | `return G-xxxx <tolong update tanggalnya ke 2027>`, then `UNDO` | Notes `tolong update tanggalnya ke 2027` (no `<>`); after UNDO, status In Review, notes empty, Doer gets "return withdrawn" | |
+| H7 | Doer, task Approved | Reply in its thread: `Already submitted via whatsapp` | Done at once (WhatsApp, now); Manager and Owner told; "Reply UNDO…" | |
+| H8 | Doer | `UNDO` | Back to Approved; Manager and Owner get "submission withdrawn" | |
+| H9 | Reviewer, after the Doer submitted | `UNDO` of his earlier approval | "G-xxxx changed after your change (Status is now Done), so I can't undo it." Nothing changes | |
+| H10 | Doer | `UNDO` after a review, then the reviewer replies `approve G-xxxx` to the old request | Reviewer got "review withdrawn"; his approve answers "G-xxxx is In Progress, not In Review" | |
+| H11 | Doer | A vague reply with the file, e.g. `kayaknya udah ya mungkin` (expect 0.5–0.7) | The preview "Reply YES to confirm", no change before YES | |
+| H12 | Anyone | `UNDO` 25 hours after a change | "Nothing of yours to undo in the last 24 hours." | |
+
+Write down the confidence Gemini gave for H1, H2, H4, H7 and H11. If a clear phrase comes in under
+0.70, tell me: the bar is then too high (or the prompt too cautious), and this table shows it.
