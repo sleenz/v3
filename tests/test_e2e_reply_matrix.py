@@ -196,7 +196,6 @@ def test_a_number_in_reply_to_a_two_task_reminder_asks_which_task(mail):
     assert state(mail) == before
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="C10 help names no task")
 def test_unclear_reply_to_a_two_task_reminder_names_both_tasks(mail):
     reminder = _two_task_reminder(mail)
     sent = mail.reply(P, reminder, UNCLEAR)

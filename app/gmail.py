@@ -1056,7 +1056,11 @@ def _outbox_reply(
         _hint_or_note(gmail, services, message, task, REPLY_LABEL)
         return True
     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
-    _thread_reply(gmail, store, message, REMINDER_HELP, person.name if person else "",
+    # C10: a thread that names several tasks gets their names, not the example task of the help
+    answer = REMINDER_HELP
+    if person is not None:
+        answer = which_task(person, store.tasks(), clock.today())
+    _thread_reply(gmail, store, message, answer, person.name if person else "",
                   task_id or "", "reply")  # fmt: skip
     return True
 

@@ -282,7 +282,9 @@ def test_a_reply_to_a_reminder_is_never_a_new_request():
         run = process_inbox(gmail, services)
     assert run.replies == 1 and len(store.tasks()) == before
     [(original, help_email, _)] = gmail.replies
-    assert original == "r1" and "progress G-0012 50" in help_email.text
+    assert original == "r1"  # C10: it names the person's two tasks, not an example task
+    assert "Which task?" in help_email.text and "G-0001" in help_email.text
+    assert "G-0002" in help_email.text and "G-0012" not in help_email.text
 
 
 def test_a_command_reply_to_a_single_task_notice_needs_no_task_id():
