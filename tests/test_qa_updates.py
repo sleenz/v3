@@ -267,7 +267,7 @@ def test_commands_typed_with_their_id_apply_at_once(sender, body, status, after,
     email(ctx, "m-1", body, sender=sender)
     reply = last_reply(ctx)
     assert said in reply and "Reply YES" not in reply
-    assert "Reply UNDO within 24 hours to reverse it." in reply or "can't be undone" in reply
+    assert "Reply UNDO within 24 hours to reverse it." in reply
     assert task(ctx, "G-0001").status == after
 
 

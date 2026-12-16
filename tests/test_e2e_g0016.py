@@ -101,7 +101,7 @@ def test_review_with_no_file_anywhere_is_refused_and_changes_nothing(mail):
     assert not [m for m in mail.inbox(J) if "review requested" in m.subject]
 
 
-def test_approve_and_return_apply_at_once_and_say_they_cannot_be_undone(mail):
+def test_approve_and_return_apply_at_once_and_offer_undo(mail):
     ask = world(mail)
     mail.later(1)
     review = mail.reply(P, ask, "review G-0001", files=[xlsx("Likuiditas Nov.xlsx")])
@@ -111,7 +111,7 @@ def test_approve_and_return_apply_at_once_and_say_they_cannot_be_undone(mail):
     verdict = mail.reply(J, request, "return G-0001 fix the totals on page 3")
     mail.run("push")
     [said] = answers(mail, verdict)
-    assert "Reply YES" not in said.text and "can't be undone" in said.text
+    assert "Reply YES" not in said.text and "Reply UNDO within 24 hours" in said.text
     assert mail.task("G-0001").status == "Returned"
     assert answers(mail, review)  # the Doer's own answer was the "sent for review" one
 

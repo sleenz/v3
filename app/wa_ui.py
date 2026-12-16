@@ -466,6 +466,32 @@ def _notice(event: str, task: Task, note: str, staff: list[StaffMember]
                 card_buttons(task, doer, staff),
             )
         )
+    elif event in ("review_replaced", "review_withdrawn"):
+        reviewer = reviewer_for(task, staff)
+        if reviewer is not None:
+            fixed = event == "review_replaced"
+            text = (
+                f"{task.doer or 'Doer'} mengirim file perbaikan untuk {task.id} – {task.title}; "
+                "menggantikan yang sebelumnya."
+                if fixed
+                else f"{task.doer or 'Doer'} menarik {task.id} – {task.title} dari review. "
+                "Tunggu yang baru."
+            )
+            buttons = (
+                [(tap_id("apv", task.id), "Approve"), (tap_id("ret", task.id), "Return")]
+                if fixed
+                else []
+            )
+            out.append((reviewer, text, buttons))
+    elif event in ("approval_withdrawn", "return_withdrawn", "extension_reopened"):
+        if doer is not None:
+            what = {"approval_withdrawn": "persetujuan", "return_withdrawn": "pengembalian",
+                    "extension_reopened": "keputusan perpanjangan"}[event]  # fmt: skip
+            out.append((doer, f"{what.capitalize()} {task.id} – {task.title} ditarik kembali.", []))
+    elif event == "submission_withdrawn":
+        people = {p.name.casefold(): p for p in [owner, *managers(staff)] if p is not None}
+        for person in people.values():
+            out.append((person, f"{task.id} – {task.title}: pengiriman ditarik kembali.", []))
     elif event == "assigned" and doer is not None:
         out.append(
             (
