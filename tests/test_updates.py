@@ -33,7 +33,7 @@ A_MAIL = "staff.a@example.com"
 
 def reading(**values) -> dict:
     base = {"task_id": None, "intent": "unknown", "progress": None, "note": None,
-            "requested_date": None, "reply_to_user": "ok", "confidence": 0.9}  # fmt: skip
+            "requested_date": None, "reply_to_user": "ok", "confidence": 0.65}  # fmt: skip
     return {**base, **values}
 
 

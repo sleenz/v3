@@ -279,7 +279,7 @@ def test_a_hanging_gemini_call_does_not_block_the_next_reply(mail, monkeypatch):
             release.wait(5)  # hangs until the test ends
             raise TimeoutError
         return ReplyReading.model_validate(
-            {"intent": "progress", "progress": 50, "note": "tinggal formatting", "confidence": 0.9}
+            {"intent": "progress", "progress": 50, "note": "tinggal formatting", "confidence": 0.65}
         )
 
     ai.read_reply = read_reply

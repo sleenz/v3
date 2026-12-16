@@ -46,6 +46,8 @@ logger = logging.getLogger("grc.lifecycle")
 
 Channel = Literal["WhatsApp", "Email"]
 REVIEWABLE = frozenset({"Not Started", "In Progress", "Returned"})
+# In Review is accepted for `review` too: a corrected file replaces the one under review
+# (nobody has decided yet), and the reviewer is told.
 NOT_ACTIVE = frozenset({"Proposed", "Done", "Cancelled"})
 EVENT_STATUSES = {"In Review": "in_review", "Approved": "approved", "Returned": "returned"}
 
@@ -127,7 +129,7 @@ def refusal(
         if wanted <= max(task.due_date or today, today):
             return f"{wanted:%d %b %Y} is not later than the due date. Nothing changed."
     if command.name == "review":
-        if task.status not in REVIEWABLE:
+        if task.status not in REVIEWABLE and task.status != "In Review":
             return f"{task.id} is {task.status}; it can't go to review now."
         if default_reviewer(task.reviewer, task.doer, staff) is None:
             return "There is no reviewer (no Manager in Staff). Nothing changed."
@@ -258,6 +260,10 @@ def _review_files(task: Task, gmail: GmailClient, sent: list[Attachment]) -> lis
     return [f for f in gmail.task_files(task.id, task.source_id) if f.filename in wanted]
 
 
+# A stale file could be reviewed in the meantime: these never wait for the next Workday start.
+IMMEDIATE_EVENTS = frozenset({"review_replaced", "review_withdrawn"})
+
+
 def notify(
     event: str,
     task: Task,
@@ -274,7 +280,8 @@ def notify(
     (DESIGN section 22); `/jobs/reminders` sends it then with `queue_when_closed=False`.
     Email always goes for `assigned` and `in_review` (they carry the files); the other notices
     go by WhatsApp instead of email to people whose channel is WhatsApp, when `wa` is given."""
-    if queue_when_closed and should_wait(store) and queue_event(store, event, task.id, note):
+    waits = queue_when_closed and event not in IMMEDIATE_EVENTS and should_wait(store)
+    if waits and queue_event(store, event, task.id, note):
         return
     staff = store.staff()
     if wa is not None:
@@ -346,6 +353,77 @@ def notify(
             task_id=task.id,
             kind=event,
         )
+    elif event == "review_replaced":
+        reviewer = default_reviewer(task.reviewer, task.doer, staff)
+        if reviewer is None:
+            return
+        lines = [
+            f"{task.doer or 'The doer'} sent a corrected file for {task.id}: {task.title}",
+            "It replaces the one sent before. Please review this one.",
+            f"Due: {due}",
+            "",
+            "Reply to this email with the first line:",
+            f"  approve {task.id}",
+            f"  return {task.id} fix the totals on page 3",
+            "",
+            link,
+        ]
+        _send(
+            store,
+            gmail,
+            _email_of(reviewer.name, staff),
+            _subject(task, "review requested"),  # the same subject: one conversation in Gmail
+            lines,
+            _review_files(task, gmail, files or []),
+            person=reviewer.name,
+            task_id=task.id,
+            kind="in_review",
+        )
+    elif event == "review_withdrawn":
+        reviewer = default_reviewer(task.reviewer, task.doer, staff)
+        if reviewer is None:
+            return
+        lines = [
+            f"{task.doer or 'The doer'} withdrew {task.id} from review: {task.title}",
+            "Please wait for the new one; nothing to approve or return now.",
+            "",
+            link,
+        ]
+        _send(store, gmail, _email_of(reviewer.name, staff), _subject(task, "review withdrawn"),
+              lines, person=reviewer.name, task_id=task.id, kind=event)  # fmt: skip
+    elif event in ("approval_withdrawn", "return_withdrawn"):
+        what = "approval" if event == "approval_withdrawn" else "return"
+        lines = [
+            f"The {what} of {task.id} was withdrawn: {task.title}",
+            f"It is back In Review (Status: {task.status}). Wait for the reviewer's next answer.",
+            "",
+            link,
+        ]
+        _send(store, gmail, email_of(task.doer), _subject(task, f"{what} withdrawn"), lines,
+              person=task.doer, task_id=task.id, kind=event)  # fmt: skip
+    elif event == "submission_withdrawn":
+        lines = [
+            f"{task.doer or 'The Doer'} withdrew the submission of {task.id}: {task.title}",
+            f"It is {task.status} again; ignore the earlier 'submitted' notice.",
+            "",
+            link,
+        ]
+        people = {p.name.casefold(): p for p in managers(staff)}
+        owner = find_person(task.owner, staff)
+        if owner is not None and owner.name.casefold() != task.doer.strip().casefold():
+            people.setdefault(owner.name.casefold(), owner)
+        for person in people.values():
+            _send(store, gmail, email_of(person.name), _subject(task, "submission withdrawn"),
+                  lines, person=person.name, task_id=task.id, kind=event)  # fmt: skip
+    elif event == "extension_reopened":
+        lines = [
+            f"The manager's decision on the extension for {task.id} was withdrawn: {task.title}",
+            f"Due: {due}. The manager will decide again; you will be told.",
+            "",
+            link,
+        ]
+        _send(store, gmail, email_of(task.doer), _subject(task, "extension reopened"), lines,
+              person=task.doer, task_id=task.id, kind=event)  # fmt: skip
     elif event == "blocked":
         lines = [f"{task.doer or 'The doer'} marked {task.id} as blocked: {task.title}",
                  f"Reason: {note or '(none given)'}", f"Due: {due}", "", link]  # fmt: skip
@@ -752,6 +830,8 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
     if command.name == "review":
         reviewer = default_reviewer(task.reviewer, task.doer, staff)
         assert reviewer is not None  # refusal() above answered a missing reviewer
+        if task.status == "In Review":
+            return _replace_review_file(task, ctx, reviewer.name)
         if not ctx.files and not task.review_file.strip() and not task.link.strip():
             # a review with nothing to review (it is applied at once now: say so, change nothing)
             return CommandResult(
@@ -963,6 +1043,33 @@ def requested_date(text: str, today: date) -> date | None:
     return found
 
 
+def _replace_review_file(task: Task, ctx: CommandContext, reviewer: str) -> CommandResult:
+    """`review G-xxxx` + a new file while the task is still In Review: the file under review is
+    replaced and the reviewer is told, in the same conversation. No file: say what to do."""
+    if not ctx.files:
+        return CommandResult(
+            f"{task.id} is already In Review"
+            + (
+                f" ({task.review_file.removeprefix('In the GRC bot mailbox:').strip()})"
+                if task.review_file
+                else ""
+            )
+            + f". To replace the file, send review {task.id} with the corrected file; "
+            "to take it back, reply UNDO. Nothing changed.",
+            task.id,
+        )
+    ctx.gmail.store_files(task.id, ctx.files)
+    _apply(ctx, task, "Review file replaced", {"Review file": files_label(ctx.files)},
+           "review_replaced")  # fmt: skip
+    names = ", ".join(f.filename for f in ctx.files)
+    return CommandResult(
+        f"{task.id}: the file under review is now {names}. {reviewer} is told it replaces "
+        "the earlier one.",
+        task.id,
+        changed=True,
+    )
+
+
 def _decide_extension(
     command: Command, task: Task, ctx: CommandContext, today: date
 ) -> CommandResult:
@@ -1022,19 +1129,31 @@ def _snooze(command: Command, task: Task, ctx: CommandContext, today: date) -> C
 
 
 UNDO_LINE = "Reply UNDO within 24 hours to reverse it."
-NO_UNDO_LINE = "This can't be undone (the people it concerns were already told)."
 
 
 def _undo_line(result: CommandResult, ctx: CommandContext) -> str:
-    """What to tell the person after a change applied with no YES: how to take it back, or that
-    it can't be (approve, return and extension decisions: their notices already went out)."""
+    """What to tell the person after a change applied with no YES: how to take it back."""
     group = progress.last_change(ctx.store, ctx.actor.name, result.task_id, ctx.now or clock.now())
-    return UNDO_LINE if progress.undoable(group) else NO_UNDO_LINE
+    return UNDO_LINE if progress.undoable(group) else ""
+
+
+# What an undone change tells the people the first notice went to (owner, 16 Dec 2026).
+UNDO_EVENTS = {
+    "Sent for review": "review_withdrawn",
+    "Review file replaced": "review_replaced",
+    "Approved": "approval_withdrawn",
+    "Returned": "return_withdrawn",
+    "Submitted": "submission_withdrawn",
+    "Extension approved": "extension_reopened",
+    "Extension rejected": "extension_reopened",
+}
+_GUARDED = ("Status", "Due date", "Doer")  # must still be as the change left them
 
 
 def _undo(task_id: str | None, ctx: CommandContext) -> CommandResult:
     """Reverse the person's last change (on `task_id`, or their last on any task) within 24
-    hours. Notices already sent stay sent; approve and return are not undone (decision 9)."""
+    hours, and tell the people the change was told to. Refused when the task has moved on
+    since (e.g. an approval after the Doer already submitted)."""
     store = ctx.store
     group = progress.last_change(store, ctx.actor.name, task_id, ctx.now)
     if not group:
@@ -1045,6 +1164,15 @@ def _undo(task_id: str | None, ctx: CommandContext) -> CommandResult:
     task = next((t for t in store.tasks() if t.id == target), None)
     if task is None:
         return CommandResult(f"I can't find {target}. Nothing changed.", target)
+    now_values = task.model_dump(by_alias=True)
+    for row in group:
+        if row.field in _GUARDED and progress.text_of(now_values.get(row.field)) != row.new_value:
+            return CommandResult(
+                f"{target} changed after your change ({row.field} is now "
+                f"{progress.text_of(now_values.get(row.field)) or '(blank)'}), so I can't undo it. "
+                "Nothing changed.",
+                target,
+            )
     changes: dict[str, Any] = {}
     for row in group:
         if row.field == progress.SNOOZE_FIELD:
@@ -1053,13 +1181,19 @@ def _undo(task_id: str | None, ctx: CommandContext) -> CommandResult:
             continue  # a request: the manager simply does not approve it
         else:
             changes[row.field] = progress.typed(row.field, row.old_value)
+    action = next((a for a in UNDO_EVENTS if group[0].note.startswith(a)), "")
+    event = UNDO_EVENTS.get(action, "")
+    said = "rejected" if action == "Extension rejected" else "approved"
     if changes:
-        _apply(ctx, task, "Undo", changes)
+        _apply(ctx, task, "Undo", changes, event, said if event == "extension_reopened" else "")
     else:
         progress.log_note(store, target, ctx.actor.name, ctx.channel, ctx.message_id,
                           group[0].field, group[0].new_value, "", "Undo", ctx.now)  # fmt: skip
+        if event:
+            notify(event, task, store, ctx.gmail, ctx.sheet_url, note=said, wa=ctx.wa)
     fields = ", ".join(row.field for row in group)
-    return CommandResult(f"Undone on {target}: {fields}.", target, changed=True)
+    told = " The people it was told to are told." if event else ""
+    return CommandResult(f"Undone on {target}: {fields}.{told}", target, changed=True)
 
 
 def _assign(

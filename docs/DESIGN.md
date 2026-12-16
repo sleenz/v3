@@ -1392,7 +1392,7 @@ sure` were added to `YES_WORDS` (`yes pls`, `ok yes`, `ya sudah`, `iya` were alr
   anywhere (this message, the open question, a link) is refused: "Attach the file to review
   G-0016…".
 - *UNDO.* The reply ends "Reply UNDO within 24 hours to reverse it." **Deviation from the request,
-  confirmed by the owner on 16 Dec 2026:** `approve`, `return` and the extension decisions already tell other
+  confirmed by the owner on 16 Dec 2026, **reversed later the same day by section 36 (everything is undoable)**:** `approve`, `return` and the extension decisions already tell other
   people (the Doer, the Manager) and are `NO_UNDO` since decision 9, so their reply says "This
   can't be undone (the people it concerns were already told)." instead of promising an UNDO that
   would refuse.
@@ -1417,3 +1417,48 @@ all asks "how and when".
 **Limits.** The AI's reading of these phrases is covered by a scripted reader; real Gemini is
 unchecked until LIVE_TEST G1–G12 are run. A method not in the list (e.g. "telegram") is not
 guessed: the bot asks.
+
+## 36. No gap: confident readings apply at once; everything is undoable (owner, 16 Dec 2026)
+
+Decided after the G-0016 replay: the Doer should not have to say YES to send a file for review, the
+reviewer should not have to say YES to approve, and a mistake must be fixable. This changes
+section 22 C (every AI reading waited for YES) and reverses decision 9 and section 35's
+"approve, return and extension decisions can't be undone".
+
+- **Confidence bands** (`replies.AT_ONCE_CONFIDENCE = 0.70`, `extract/reply.MIN_CONFIDENCE =
+  0.50`). Gemini's reading of a reply is: **0.70 or more** → applied at once and answered in one
+  line ending "Reply UNDO within 24 hours to reverse it."; **0.50 to under 0.70** → the
+  before → after preview and YES, as before; **under 0.50** → no reading (rules fallback, then a
+  hint), as before at 0.60. The floor was 0.60.
+- **Only for a reply in the task's own thread, or one that names its task ID.** A new email that
+  merely sounds like an update still waits for YES / NO (it may be a request, D15). A `note` is
+  never applied at once. Permission and state checks run before anything is applied (section 34).
+- **UNDO reverses any change, within 24 hours, by the person who made it** — review, approve,
+  return, submission, extension decision included (`progress.NO_UNDO` is only "Undo": an undo is
+  not undone). The people the first notice went to get a withdrawal notice:
+
+  | Undone | Told | Subject |
+  |---|---|---|
+  | Sent for review | the reviewer | `review withdrawn` |
+  | Review file replaced | the reviewer (the earlier file, again) | `review requested` |
+  | Approved / Returned | the Doer | `approval withdrawn` / `return withdrawn` |
+  | Submitted | Manager and Owner | `submission withdrawn` |
+  | Extension approved / rejected | the Doer | `extension reopened` |
+
+  WhatsApp has the same notices (`wa_ui._notice`). Review notices never wait for the next
+  Workday start (`IMMEDIATE_EVENTS`): a stale file could be reviewed meanwhile.
+- **An UNDO is refused when the task moved on** — `Status`, `Due date` or `Doer` no longer as the
+  change left them ("G-0001 changed after your change (Status is now Done)"). Example: the
+  reviewer approved, the Doer submitted, the reviewer's UNDO would put a Done task back in review.
+  The Doer's own UNDO of the submission comes first, then the reviewer's.
+- **Correcting a review already sent.** `review G-0001` + a new file while the task is still In
+  Review replaces `Review file` and sends the reviewer the corrected file ("It replaces the one
+  sent before"), with the same subject as the request so Gmail shows one conversation
+  [Guessing: grouping by subject, not by message headers; not tried on real Gmail]; his
+  approve / return on that email works like the first. With no file it says how. Once the
+  reviewer has approved or returned, the file can't be swapped ("can't go to review now"); if he
+  returned it, the Doer fixes it and sends it again. Withdrawing instead: `UNDO`.
+- **Limits.** The 0.70 bar is a number chosen by the owner, not measured: real Gemini's
+  confidence for these phrases is unchecked until LIVE_TEST H1–H12. A wrongly-read approve or
+  return now reaches people before anyone checks it; UNDO and its withdrawal notice are the
+  remedy, and by then the Doer may have acted on the first notice.

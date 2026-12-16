@@ -150,7 +150,7 @@ def test_the_reviewers_verdict_in_the_review_thread(mail, ai, line, status):
     assert answers, "no answer"
     assert "Reply YES" not in answers[0].text  # typed with its ID: applied at once
     assert mail.task("G-0001").status == status
-    assert "can't be undone" in answers[0].text  # the notices are out (decision 9)
+    assert "Reply UNDO within 24 hours" in answers[0].text  # everything is undoable (16 Dec)
 
 
 @pytest.mark.parametrize("ai", ["up", "down"])

@@ -350,14 +350,15 @@ def test_undo_within_24_hours_and_not_after():
     assert task(ctx, task_id).progress_value == 0.75
 
 
-def test_approve_cannot_be_undone():
+def test_approve_can_be_undone_and_the_doer_is_told():
     ctx = context()
     task_id = add(ctx, "in review", MONDAY + timedelta(days=3), Status="In Review",
                   Doer="Staff P", Owner="Staff P", Reviewer="Staff A")  # fmt: skip
     handle_message(tap(f"apv:{task_id}"), ctx)
     handle_message(text(f"undo {task_id}"), ctx)
-    assert "can't be undone" in ctx.wa.last_text(A)
-    assert task(ctx, task_id).status == "Approved"
+    assert "Undone" in ctx.wa.last_text(A)
+    assert task(ctx, task_id).status == "In Review"
+    assert [e for e, _ in ctx.gmail.sent if "approval withdrawn" in e.subject]  # the Doer, by email
 
 
 # --- notices and the 24-hour window --------------------------------------------------------

@@ -21,10 +21,14 @@ from app.sheets import SchemaError, SheetStore
 logger = logging.getLogger("grc.progress")
 
 UNDO_HOURS = 24
-NO_UNDO = ("Approved", "Returned", "Undo", "Extension approved", "Extension rejected")
+NO_UNDO = ("Undo",)  # everything else can be undone within 24 hours (owner, 16 Dec 2026)
 DATE_FIELDS = frozenset({"Due date", "Submitted date"})
 EXTENSION_FIELD = "Extension requested"
 SNOOZE_FIELD = "Snooze until"
+
+
+def text_of(value: Any) -> str:
+    return _text(value)
 
 
 def _text(value: Any) -> str:

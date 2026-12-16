@@ -103,7 +103,7 @@ def says(mail: Mail, person: Person, original: Received, text: str, ai: str, fil
          **reading) -> Stored:  # fmt: skip
     """`person` replies `text` to `original`. With Gemini up it reads `reading`."""
     if ai == "up":
-        mail.ai.reads(confidence=0.9, **reading)
+        mail.ai.reads(confidence=0.65, **reading)
     mail.later(5)
     sent = mail.reply(person, original, text, files=files)
     mail.run("push")

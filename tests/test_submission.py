@@ -161,7 +161,7 @@ def test_support_cannot_submit():
 def test_by_email_with_the_ai_then_yes():
     ai = FakeAIProvider(reply={"task_id": "G-0001", "intent": "submitted", "progress": None,
                                "note": "hardcopy ke OJK tadi jam 3", "requested_date": None,
-                               "reply_to_user": "ok", "confidence": 0.9})  # fmt: skip
+                               "reply_to_user": "ok", "confidence": 0.65})  # fmt: skip
     services, gmail = setup(ai=ai)
     task = add(services)
     with clock.freeze(NOW.replace(tzinfo=None)):
