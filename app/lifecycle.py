@@ -46,6 +46,8 @@ logger = logging.getLogger("grc.lifecycle")
 
 Channel = Literal["WhatsApp", "Email"]
 REVIEWABLE = frozenset({"Not Started", "In Progress", "Returned"})
+# In Review is accepted for `review` too: a corrected file replaces the one under review
+# (nobody has decided yet), and the reviewer is told.
 NOT_ACTIVE = frozenset({"Proposed", "Done", "Cancelled"})
 EVENT_STATUSES = {"In Review": "in_review", "Approved": "approved", "Returned": "returned"}
 
@@ -127,7 +129,7 @@ def refusal(
         if wanted <= max(task.due_date or today, today):
             return f"{wanted:%d %b %Y} is not later than the due date. Nothing changed."
     if command.name == "review":
-        if task.status not in REVIEWABLE:
+        if task.status not in REVIEWABLE and task.status != "In Review":
             return f"{task.id} is {task.status}; it can't go to review now."
         if default_reviewer(task.reviewer, task.doer, staff) is None:
             return "There is no reviewer (no Manager in Staff). Nothing changed."
@@ -828,6 +830,8 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
     if command.name == "review":
         reviewer = default_reviewer(task.reviewer, task.doer, staff)
         assert reviewer is not None  # refusal() above answered a missing reviewer
+        if task.status == "In Review":
+            return _replace_review_file(task, ctx, reviewer.name)
         if not ctx.files and not task.review_file.strip() and not task.link.strip():
             # a review with nothing to review (it is applied at once now: say so, change nothing)
             return CommandResult(
@@ -1039,6 +1043,33 @@ def requested_date(text: str, today: date) -> date | None:
     return found
 
 
+def _replace_review_file(task: Task, ctx: CommandContext, reviewer: str) -> CommandResult:
+    """`review G-xxxx` + a new file while the task is still In Review: the file under review is
+    replaced and the reviewer is told, in the same conversation. No file: say what to do."""
+    if not ctx.files:
+        return CommandResult(
+            f"{task.id} is already In Review"
+            + (
+                f" ({task.review_file.removeprefix('In the GRC bot mailbox:').strip()})"
+                if task.review_file
+                else ""
+            )
+            + f". To replace the file, send review {task.id} with the corrected file; "
+            "to take it back, reply UNDO. Nothing changed.",
+            task.id,
+        )
+    ctx.gmail.store_files(task.id, ctx.files)
+    _apply(ctx, task, "Review file replaced", {"Review file": files_label(ctx.files)},
+           "review_replaced")  # fmt: skip
+    names = ", ".join(f.filename for f in ctx.files)
+    return CommandResult(
+        f"{task.id}: the file under review is now {names}. {reviewer} is told it replaces "
+        "the earlier one.",
+        task.id,
+        changed=True,
+    )
+
+
 def _decide_extension(
     command: Command, task: Task, ctx: CommandContext, today: date
 ) -> CommandResult:
@@ -1109,6 +1140,7 @@ def _undo_line(result: CommandResult, ctx: CommandContext) -> str:
 # What an undone change tells the people the first notice went to (owner, 16 Dec 2026).
 UNDO_EVENTS = {
     "Sent for review": "review_withdrawn",
+    "Review file replaced": "review_replaced",
     "Approved": "approval_withdrawn",
     "Returned": "return_withdrawn",
     "Submitted": "submission_withdrawn",

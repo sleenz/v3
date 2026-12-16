@@ -430,6 +430,8 @@ def describe(
         return f"Minta {tid} {before}{_date_text(value)} (manager yang memutuskan)"
     if command.name == "review":
         to = f" ke {reviewer}" if reviewer else ""  # who gets it, before the YES
+        if status == "In Review":  # a corrected file for a review already sent
+            return f"Ganti file review {tid}{to} (masih In Review){with_files}"
         return f"Kirim {tid} untuk review{to} – {moved('In Review')}{with_files}"
     if command.name == "done":
         return f"{tid} selesai – {moved('Done')}{with_files}"
