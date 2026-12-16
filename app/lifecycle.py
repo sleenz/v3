@@ -88,6 +88,51 @@ def _supports(person: StaffMember, task: Task) -> bool:
 
 
 SUPPORT_CAN = frozenset({"progress", "note", "blocked"})  # section 25: the rest is the Doer's
+PARTY_COMMANDS = frozenset(
+    {"blocked", "extension", "snooze", "note", "progress", "review", "done", "submitted"}
+)  # fmt: skip  (the Owner's, Doer's or Support's)
+
+
+def _inactive_reply(task: Task) -> str:
+    why = "is waiting for the manager's approval" if task.status == "Proposed" else (
+        f"is {task.status}")  # fmt: skip
+    return f"{task.id} {why}. Nothing changed."
+
+
+def refusal(
+    command: Command, task: Task | None, actor: StaffMember, staff: list[StaffMember], today: date
+) -> str:
+    """Why `actor` cannot send `command` for `task` ("" when nothing stops it): the checks that
+    refuse before anything is written. They run before the preview is shown AND again at the
+    YES, so nobody is asked to confirm a change that is then refused (DESIGN section 34)."""
+    if command.name not in PARTY_COMMANDS or task is None:
+        return ""
+    if accepts_first(command, task, actor.name):  # the update is their YES: judged as accepted
+        task = task.model_copy(update={"status": "In Progress", "acceptance": "Accepted"})
+    if task.status in NOT_ACTIVE:
+        return _inactive_reply(task)
+    if not _is_party(actor, task):
+        if _supports(actor, task) and command.name not in SUPPORT_CAN:
+            return (
+                f"You support {task.id}; only {task.doer or 'the Doer'} can do that. You can "
+                "update progress, add a note or mark it blocked. Nothing changed."
+            )
+        if not _supports(actor, task):
+            return f"You are not the Owner or Doer of {task.id}. Nothing changed."
+    if command.name == "extension":
+        wanted = requested_date(command.value, today)
+        if wanted is None:
+            return f"Which new date? e.g. extend {task.id} 20 Nov. Nothing changed."
+        if wanted <= max(task.due_date or today, today):
+            return f"{wanted:%d %b %Y} is not later than the due date. Nothing changed."
+    if command.name == "review":
+        if task.status not in REVIEWABLE:
+            return f"{task.id} is {task.status}; it can't go to review now."
+        if default_reviewer(task.reviewer, task.doer, staff) is None:
+            return "There is no reviewer (no Manager in Staff). Nothing changed."
+    if command.name in ("done", "submitted") and task.review_needed and task.status != "Approved":
+        return f"{task.id} needs review first: send review {task.id} with the file."
+    return ""
 
 
 def _audit(
@@ -603,12 +648,7 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
         return CommandResult(f"Files for {task.id}: {names}", task.id, attachments=files)
 
     if task.status in NOT_ACTIVE and command.name != "files":
-        why = (
-            "is waiting for the manager's approval"
-            if task.status == "Proposed"
-            else (f"is {task.status}")
-        )
-        return CommandResult(f"{task.id} {why}. Nothing changed.", task.id)
+        return CommandResult(_inactive_reply(task), task.id)
 
     if command.name == "approve" or command.name == "return":
         reviewer = default_reviewer(task.reviewer, task.doer, staff)
@@ -645,17 +685,9 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
     if command.name in ("extension_ok", "extension_no"):
         return _decide_extension(command, task, ctx, today)
 
-    if not _is_party(actor, task):
-        if _supports(actor, task) and command.name not in SUPPORT_CAN:
-            return CommandResult(
-                f"You support {task.id}; only {task.doer or 'the Doer'} can do that. You can "
-                f"update progress, add a note or mark it blocked. Nothing changed.",
-                task.id,
-            )
-        if not _supports(actor, task):
-            return CommandResult(
-                f"You are not the Owner or Doer of {task.id}. Nothing changed.", task.id
-            )
+    problem = refusal(command, task, actor, staff, today)  # also checked before the preview
+    if problem:
+        return CommandResult(problem, task.id)
 
     if command.name == "blocked":
         reason = command.value.strip()
@@ -672,15 +704,7 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
 
     if command.name == "extension":
         wanted = requested_date(command.value, today)
-        if wanted is None:
-            return CommandResult(
-                f"Which new date? e.g. extend {task.id} 20 Nov. Nothing changed.", task.id
-            )
-        floor = max(task.due_date or today, today)
-        if wanted <= floor:
-            return CommandResult(
-                f"{wanted:%d %b %Y} is not later than the due date. Nothing changed.", task.id
-            )
+        assert wanted is not None  # refusal() above answered a date that is missing or too early
         progress.log_note(ctx.store, task.id, actor.name, ctx.channel, ctx.message_id,
                           progress.EXTENSION_FIELD, _day(task.due_date), wanted.isoformat(),
                           "Extension requested", now)  # fmt: skip
@@ -717,13 +741,8 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
         return CommandResult(f"{task.id} progress {round(fraction * 100)}%.", task.id, changed=True)
 
     if command.name == "review":
-        if task.status not in REVIEWABLE:
-            return CommandResult(f"{task.id} is {task.status}; it can't go to review now.", task.id)
         reviewer = default_reviewer(task.reviewer, task.doer, staff)
-        if reviewer is None:
-            return CommandResult(
-                "There is no reviewer (no Manager in Staff). Nothing changed.", task.id
-            )
+        assert reviewer is not None  # refusal() above answered a missing reviewer
         changes = {"Status": "In Review"}
         if ctx.files:
             ctx.gmail.store_files(task.id, ctx.files)
@@ -734,10 +753,6 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
         )
 
     if command.name == "done":
-        if task.review_needed and task.status != "Approved":
-            return CommandResult(
-                f"{task.id} needs review first: send review {task.id} with the file.", task.id
-            )
         if not ctx.files and not task.link.strip():
             return CommandResult(
                 f"Send the proof file with done {task.id}. Nothing changed.", task.id
@@ -780,10 +795,6 @@ def _submitted(command: Command, task: Task, ctx: CommandContext, now: datetime)
     Done, the method and time written, a file or link kept as proof (optional), Managers told."""
     from app import submission
 
-    if task.review_needed and task.status != "Approved":
-        return CommandResult(
-            f"{task.id} needs review first: send review {task.id} with the file.", task.id
-        )
     sent = submission.read(command.value, now)
     if sent is None:
         return CommandResult(

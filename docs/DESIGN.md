@@ -1323,3 +1323,25 @@ that it was inline or in a signature, so a small screenshot was taken for a logo
 - **Fixing an old task.** `files G-xxxx` re-reads the original email in the bot mailbox (not
   the `Files` cell), so once this is deployed it returns the image for a task logged before.
   The `Files` cell is not editable by prompt (section 29); it is changed by hand in the Sheet.
+
+## 34. A refused change is answered at once; small reading fixes (16 Dec 2026)
+
+Found in the Phase 4/5 stories (PR #12 report) and fixed here. No change to who may assign.
+
+- **C13, C14: no preview for a change that would be refused.** `lifecycle.refusal(command, task,
+  actor, staff, today)` returns why the actor cannot send a task command ("" when nothing stops
+  it): the task is not active, the actor is not a party (Support may only send progress, note and
+  blocked), the new date is not later than the due date, the task
+  cannot go to review, there is no reviewer, or `done`/`submitted` need a review first. It runs
+  **before the preview** on email and WhatsApp (the person gets the reason, nothing to confirm)
+  and **again at the YES** inside `run_command` (the state may have changed since). Same words
+  both times.
+- **C19: a message read twice gets one preview.** If the email that asked an open question is read
+  again (its label change had failed), `_email_confirmation` only labels it again. Before this it
+  counted as "anything else", dropped the question and sent a second preview.
+- **C10: no example task in a multi-task thread.** An unclear reply in a thread that names several
+  tasks (e.g. the morning reminder) gets "Which task? Reply with its ID." and the person's open
+  tasks, not the help text with the example `G-0012`.
+- **C16: punctuation after the verb.** `revisi, totalnya salah` is the same command as
+  `revisi totalnya salah` (`, ; :` are ignored after the verb). Bare commands with extra words
+  (`approve, thanks`) are still not commands.

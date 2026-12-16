@@ -124,7 +124,7 @@ def parse_command(text: str, has_context: bool = False) -> Command | None:
     if percent and has_context:
         return Command("progress", None, percent.group(1).replace(",", "."))
 
-    words = plain.split(" ")
+    words = [w.strip(",;:") for w in plain.split(" ")]  # C16: "revisi, totalnya salah"
     for size in (2, 1):  # two-word verbs first ("kirim review")
         verb = " ".join(words[:size])
         rest_words = line.split()[size:]

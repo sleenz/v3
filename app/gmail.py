@@ -739,6 +739,13 @@ def _propose_by_email(
                 logger.error("expired_file_missing", extra={"error_type": type(error).__name__})
     intake = intake and store.config().sender_allowed(message.sender_email)  # D16
     task = next((t for t in store.tasks() if t.id == command.task_id), None)
+    if task is not None:  # C13/C14: a change that would be refused is answered now, no preview
+        from app.lifecycle import refusal
+
+        problem = refusal(command, task, person, store.staff(), clock.today())
+        if problem:
+            _thread_reply(gmail, store, message, problem, person.name, task.id, "reply")
+            return
     pending = replies.Pending(command.name, command.task_id, command.value, message.id,
                               email_id=email_id, intake=intake, thread_id=message.thread_id,
                               before=replies.snapshot(task))  # fmt: skip
@@ -842,6 +849,11 @@ def _email_confirmation(
             gmail, services, message, person, first
         )
     pending = replies.Pending.load(convo.value)
+    if pending.message_id == message.id:
+        # C19: this very message asked the question and was read again (its label change had
+        # failed). Its preview is already out: label it, do not drop the question or ask twice.
+        _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+        return True
     if pending.thread_id and message.thread_id != pending.thread_id:
         return False  # an answer counts only in the thread that asked (a forged sender: QA6-C1)
     if pending.name == NEW_REQUEST_PENDING:  # "reply NEW and it is logged as one" (C3)
@@ -1044,7 +1056,11 @@ def _outbox_reply(
         _hint_or_note(gmail, services, message, task, REPLY_LABEL)
         return True
     _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
-    _thread_reply(gmail, store, message, REMINDER_HELP, person.name if person else "",
+    # C10: a thread that names several tasks gets their names, not the example task of the help
+    answer = REMINDER_HELP
+    if person is not None:
+        answer = which_task(person, store.tasks(), clock.today())
+    _thread_reply(gmail, store, message, answer, person.name if person else "",
                   task_id or "", "reply")  # fmt: skip
     return True
 

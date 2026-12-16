@@ -40,7 +40,7 @@ from app.commands import Command, parse_command, task_id_in
 from app.extract.prompt import assignee, parse_prompt
 from app.extract.rules import find_dates
 from app.gmail import GmailClient
-from app.lifecycle import CommandContext, CommandResult, run_command
+from app.lifecycle import CommandContext, CommandResult, refusal, run_command
 from app.models import (
     Attachment,
     AuditEntry,
@@ -855,6 +855,11 @@ def _handle_reply(
     if kind == "now" or not replies.needs_confirmation(command):
         return _run_now(message, person, ctx, command)
     task = next((t for t in all_tasks if t.id == command.task_id), None)
+    if task is not None:  # C13/C14: a change that would be refused is answered now, no preview
+        problem = refusal(command, task, person, staff, now.date())
+        if problem:
+            _reply(ctx, message.sender, problem, task.id)
+            return "reply_refused"
     names = [m.filename for m in message.media]
     pending = replies.Pending(
         command.name, command.task_id, command.value, message.id,

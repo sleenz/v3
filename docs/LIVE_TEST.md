@@ -292,3 +292,16 @@ Try the logo checks from each mail app your team really uses (Gmail web, Outlook
 **Known limit:** a signature whose logo sits above the name, pasted with no signature block and no
 sign-off, still arrives as one extra file. If you see `image001.png` on the Files line, send the
 email's "Show original" headers (Content-Type, Content-Disposition, Content-ID of that part; no body).
+
+## Refused changes and small reading fixes (DESIGN section 34)
+
+Run on the DEV sheet; Gemini up unless stated.
+
+| # | Who, from which account | Sends | Expected | Pass / Fail |
+|---|---|---|---|---|
+| R1 | Support member of a task | `review G-xxxx` with a file | At once: "You support G-xxxx; only <Doer> can do that." No "Reply YES"; status unchanged | |
+| R2 | Doer, task due Friday | `extend G-xxxx` to that same Friday | At once: "<date> is not later than the due date. Nothing changed." No "Reply YES" | |
+| R3 | Doer | A change, then (before YES) the Manager cancels the task; then `YES` | "Nothing changed" with the reason; the task stays cancelled | |
+| R4 | Doer | Reply to the morning reminder (it lists two tasks) with text the bot can't read, e.g. `ok noted` | "Which task? Reply with its ID." and both tasks; no `G-0012` example | |
+| R5 | Reviewer, Gemini down (ask IT to switch the key off) | `revisi, totalnya salah` in the review thread, then `YES` | A preview, then "returned" with notes "totalnya salah" | |
+| R6 | Doer | `70%` in a task thread; if the mail app shows a delivery error or the bot was restarted at that moment, check the thread | One preview only, never two | |
