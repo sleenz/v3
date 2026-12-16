@@ -44,7 +44,7 @@ def g_tasks(mail: Mail) -> list[str]:
 def test_a_staff_member_who_may_not_send_requests_is_still_heard_on_their_task(mail):
     ask = accepted(mail)  # Staff P is in Staff, not an allowed sender
     at(mail, DAY, 14, 0)
-    update = mail.reply(P, ask, "G-0001 60")
+    update = mail.reply(P, ask, "60%")
     mail.run("backup")
     assert "Progress G-0001: 0% → 60%" in mail.replies_to(update)[-1].text
     assert "GRC/Ignored" not in mail.labels(update)
@@ -110,7 +110,8 @@ def test_no_new_request_offer_to_staff_who_may_not_send_requests(mail):
 def test_no_to_a_new_email_update_does_not_log_it_for_staff_who_may_not_send(mail):
     accepted(mail)
     at(mail, DAY, 14, 0)
-    update = mail.send(P, "Update", "G-0001 60")
+    mail.ai.reads(intent="progress", task_id="G-0001", progress=60)  # in words, no typed ID
+    update = mail.send(P, "Update", "The data request is at 60% now.")
     mail.run("backup")
     preview = mail.replies_to(update)[-1]
     assert "Reply NO to cancel." in preview.text  # no "Reply NO if this is a new request"
@@ -155,7 +156,7 @@ def test_a_staff_members_other_address_is_the_same_person(mail):
     _with_alias(mail)
     ask = accepted(mail)
     at(mail, DAY, 14, 0)
-    update = mail.reply(ALIAS, ask, "G-0001 60")
+    update = mail.reply(ALIAS, ask, "60%")
     mail.run("backup")
     assert "GRC/Ignored" not in mail.labels(update)  # not an allowed sender, but in Staff
     assert "Progress G-0001: 0% → 60%" in mail.replies_to(update)[-1].text
@@ -175,7 +176,7 @@ def test_unclear_text_from_an_alias_gets_the_hint_not_silence(mail):
 LATE = "That question expired (Wed 02 Dec 19:00), so nothing changed on G-0001. Send it again if "
 
 
-def _preview(mail: Mail, text: str = "G-0001 60", files=()):
+def _preview(mail: Mail, text: str = "60%", files=()):
     ask = accepted(mail)
     at(mail, DAY, 14, 0)
     sent = mail.reply(P, ask, text, files=files)
@@ -204,7 +205,7 @@ def test_the_default_window_skips_the_weekend(mail):
     accepted(mail)
     at(mail, date(2026, 12, 4), 16, 0)  # Friday
     ask = mail.last(P, "reply YES or NO")
-    sent = mail.reply(P, ask, "G-0001 60")
+    sent = mail.reply(P, ask, "60%")
     mail.run("backup")
     assert "This waits until Mon 07 Dec 19:00." in mail.replies_to(sent)[-1].text
 
@@ -227,7 +228,8 @@ def test_someone_elses_new_question_does_not_change_the_late_answer(mail):
 
     preview = _preview(mail)
     at(mail, date(2026, 12, 2), 19, 5)
-    other = mail.send(K, "Update", "G-0002 10")  # the Manager gets a preview meanwhile
+    second = mail.last(P, "G-0002 – Quarterly return")
+    other = mail.reply(P, second, "10%")  # a preview in another thread meanwhile
     mail.run("backup")
     assert "Reply YES" in mail.replies_to(other)[-1].text
     late = mail.reply(P, preview, "YES")
@@ -241,7 +243,7 @@ def test_an_expired_review_keeps_its_file_and_review_sends_it_again(mail):
     from tests.e2e_world import J
     from tests.mail_e2e import xlsx
 
-    preview = _preview(mail, "review G-0001", files=[xlsx("Data.xlsx")])
+    preview = _preview(mail, "review", files=[xlsx("Data.xlsx")])
     at(mail, date(2026, 12, 2), 19, 5)
     late = mail.reply(P, preview, "YES")
     mail.run("backup")
@@ -250,11 +252,8 @@ def test_an_expired_review_keeps_its_file_and_review_sends_it_again(mail):
     at(mail, date(2026, 12, 3), 10, 0)  # next morning, in working hours, within the kept day
     again = mail.reply(P, mail.replies_to(late)[-1], "review G-0001")  # no file attached
     mail.run("backup")
-    redo = mail.replies_to(again)[-1]
-    assert "(file: Data.xlsx)" in redo.text
-    mail.later(2)
-    mail.reply(P, redo, "YES")
-    mail.run("backup")
+    redo = mail.replies_to(again)[-1]  # typed with its ID: sent at once, with the kept file
+    assert "(file: Data.xlsx)" in redo.text and "Reply YES" not in redo.text
     assert mail.task("G-0001").status == "In Review"
     assert mail.last(J, "review requested").file_names == ["Data.xlsx"]
 
@@ -310,8 +309,8 @@ def test_one_inbox_run_reads_outbox_once(mail):
     ask = accepted(mail)
     second = mail.last(P, "G-0002 – Quarterly return")
     at(mail, DAY, 14, 0)
-    mail.reply(P, ask, "G-0001 60")
-    mail.reply(P, second, "G-0002 30")
+    mail.reply(P, ask, "60%")
+    mail.reply(P, second, "30%")
     mail.reply(P, ask, "Hmm, the figures on page 3 look different from last month.")
     before = _outbox_reads(mail)
     mail.run("backup")
@@ -652,7 +651,7 @@ def test_a_yes_after_the_task_changed_is_refused_and_changes_nothing(mail, case)
     ask = accepted(mail)
     set_cells(mail, "G-0001", {"Progress": "0.4"})
     at(mail, DAY, 14, 0)
-    update = mail.reply(P, ask, "G-0001 70")
+    update = mail.reply(P, ask, "70%")
     mail.run("push")
     [preview] = mail.replies_to(update)
     assert "Progress G-0001: 40% → 70%" in preview.text

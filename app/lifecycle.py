@@ -62,6 +62,7 @@ class CommandContext:
     now: datetime | None = None
     message_id: str = ""  # the incoming message (dedupe and ProgressLog, section 22)
     wa: Any = None  # WhatsAppClient: notices also go on WhatsApp (section 22)
+    at_once: bool = False  # applied with no YES (a typed command): the reply says how to undo
 
 
 @dataclass
@@ -525,6 +526,8 @@ def run_command(command: Command, ctx: CommandContext) -> CommandResult:
         result = _run(command, ctx)
         if accepted:
             result = replace(result, reply=f"{accepted} {result.reply}", changed=True)
+        if ctx.at_once and result.changed and command.name in CHANGES and command.name != "undo":
+            result = replace(result, reply=f"{result.reply.rstrip()}\n\n{_undo_line(result, ctx)}")
         return result
     except SchemaError as error:
         if not all("has no column" in problem for problem in error.problems):
@@ -743,13 +746,23 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
     if command.name == "review":
         reviewer = default_reviewer(task.reviewer, task.doer, staff)
         assert reviewer is not None  # refusal() above answered a missing reviewer
+        if not ctx.files and not task.review_file.strip() and not task.link.strip():
+            # a review with nothing to review (it is applied at once now: say so, change nothing)
+            return CommandResult(
+                f"Attach the file to review {task.id}, e.g. reply with the file and "
+                f'"review {task.id}". Nothing changed.',
+                task.id,
+            )
         changes = {"Status": "In Review"}
         if ctx.files:
             ctx.gmail.store_files(task.id, ctx.files)
             changes["Review file"] = files_label(ctx.files)
         _apply(ctx, task, "Sent for review", changes, "in_review")
+        names = ", ".join(f.filename for f in ctx.files) or task.review_file.removeprefix(
+            "In the GRC bot mailbox:").strip()  # fmt: skip
+        shown = f" (file: {names})" if names else ""
         return CommandResult(
-            f"{task.id} sent to {reviewer.name} for review.", task.id, changed=True
+            f"{task.id} sent to {reviewer.name} for review{shown}.", task.id, changed=True
         )
 
     if command.name == "done":
@@ -1000,6 +1013,17 @@ def _snooze(command: Command, task: Task, ctx: CommandContext, today: date) -> C
     return CommandResult(
         f"No reminders about {task.id} until {until:%a %d %b}{note}.", task.id, changed=True
     )
+
+
+UNDO_LINE = "Reply UNDO within 24 hours to reverse it."
+NO_UNDO_LINE = "This can't be undone (the people it concerns were already told)."
+
+
+def _undo_line(result: CommandResult, ctx: CommandContext) -> str:
+    """What to tell the person after a change applied with no YES: how to take it back, or that
+    it can't be (approve, return and extension decisions: their notices already went out)."""
+    group = progress.last_change(ctx.store, ctx.actor.name, result.task_id, ctx.now or clock.now())
+    return UNDO_LINE if progress.undoable(group) else NO_UNDO_LINE
 
 
 def _undo(task_id: str | None, ctx: CommandContext) -> CommandResult:

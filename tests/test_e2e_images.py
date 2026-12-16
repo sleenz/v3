@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from app.extract.attachments import MENTIONED_ATTACHMENT_FLAG
-from tests.e2e_world import DAY, J, K, P, accepted, at, confirm
+from tests.e2e_world import DAY, J, K, P, accepted, at
 from tests.mail_e2e import LOGO, Mail, Received, backend
 from tests.test_e2e_followups import ALLOWED, config
 
@@ -148,9 +148,8 @@ def test_a_small_image_sent_for_review_is_the_review_file(mail):
     shot = png("check.png", 6_000)
     sent = mail.reply(P, ask, "review G-0001\nThe screenshot is attached.", files=[shot])
     mail.run("backup")
-    preview = mail.replies_to(sent)[-1].text
-    assert "check.png" in preview and "Reply YES" in preview
-    confirm(mail, P, sent)
+    reply = mail.replies_to(sent)[-1].text  # typed with its ID: sent at once, the file named
+    assert "(file: check.png)" in reply and "Reply YES" not in reply
     assert mail.task("G-0001").status == "In Review"
     review = mail.last(J, "review requested")
     assert review.file_names == ["check.png"] and review.files[0][2] == shot[2]

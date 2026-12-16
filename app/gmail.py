@@ -711,6 +711,27 @@ def _thread_reply(
         _unsent(store, message, error)
 
 
+def _command_files(
+    gmail: GmailClient, store: Any, person: Any, message: GmailMessage, command: Any
+) -> list[Attachment]:
+    """The files a command is sent with: the message's own, or for `review G-xxxx` typed with no
+    file, the file of that person's question that expired ("reply review G-xxxx to send the same
+    file again")."""
+    files = _real_files(message)
+    if command.name == "review" and not files and command.task_id:
+        from app import replies
+
+        earlier = replies.expired_review(store, person.name, command.task_id, clock.now())
+        if earlier is not None:
+            try:
+                files = _real_files(gmail.get_message(earlier.email_id))
+            except GmailAuthError:
+                raise
+            except Exception as error:
+                logger.error("expired_file_missing", extra={"error_type": type(error).__name__})
+    return files
+
+
 def _propose_by_email(
     gmail: GmailClient,
     store: Any,
@@ -1117,6 +1138,17 @@ def _understood_email(
         elif kind not in ("list", "help"):
             return False  # "pick" (which task?) is answered by _question_email, with NEW
     keep = [] if new_email else [INBOX]  # a new email stays in the inbox until YES / NO
+    if (
+        kind == "now"
+        and new_email
+        and command is not None
+        and command.name != "undo"
+        and replies.needs_confirmation(command)
+        and not replies.only_the_command(strip_noise(message.body_text))
+    ):
+        # a NEW email whose first line is a command but says more may be a request (D15): it
+        # keeps the YES / NO step, and NO logs it
+        kind = "change"
     if kind == "change" and command is not None and replies.needs_confirmation(command):
         _propose_by_email(gmail, store, message, person, command, intake=new_email)
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, *keep])
@@ -1125,8 +1157,9 @@ def _understood_email(
     if kind in ("change", "now") and command is not None:
         result = run_command(command, CommandContext(
             store=store, gmail=gmail, actor=person, channel="Email", sheet_url=sheet_url,
-            files=_real_files(message), context_task_id=command.task_id or task_id,
-            message_id=message.id))  # fmt: skip
+            files=_command_files(gmail, store, person, message, command),
+            context_task_id=command.task_id or task_id, message_id=message.id,
+            at_once=kind == "now" and replies.needs_confirmation(command)))  # fmt: skip
         _thread_reply(gmail, store, message, result.reply, person.name,
                       result.task_id or "", "command", result.attachments)  # fmt: skip
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
@@ -1538,8 +1571,12 @@ def _email_command(
                       person.name, task_id, "reply")  # fmt: skip
         _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
         return True
-    if command.name in CHANGES and command.name not in ("accept", "decline"):
-        # a typed change waits for YES (section 22, decision 2); accept/decline is the answer.
+    at_once = replies.applies_at_once(command, command.task_id is not None, text) and not (
+        new_email and not replies.only_the_command(text)  # may be a request (D15)
+    )
+    if command.name in CHANGES and command.name not in ("accept", "decline") and not at_once:
+        # a change in plain words waits for YES (section 22, decision 2); accept/decline is the
+        # answer; a command typed with its task ID is applied at once (G-0016).
         # From a new email, NO logs it as a request and it stays in the inbox until answered.
         task_id = command.task_id or context
         _propose_by_email(gmail, store, message, person,
@@ -1548,7 +1585,7 @@ def _email_command(
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD] if new_email else [UNREAD, INBOX])
         logger.info("email_command", extra={"kind": command.name, "n_changed": 0})
         return True
-    files = _real_files(message)
+    files = _command_files(gmail, store, person, message, command)
     result = run_command(
         command,
         CommandContext(
@@ -1558,6 +1595,7 @@ def _email_command(
             channel="Email",
             sheet_url=sheet_url,
             files=files,
+            at_once=at_once,
             context_task_id=context,
         ),
     )

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.e2e_world import DAY, J, P, accepted, at
+from tests.e2e_world import DAY, D, J, P, accepted, at
 from tests.mail_e2e import Mail, Received, xlsx
 
 
@@ -29,7 +29,9 @@ def test_a_yes_does_not_bring_a_second_preview_when_the_label_change_failed(mail
     """Live: "Yes!" at 17:12, the same preview again at 17:14, "sent for review" at 17:15."""
     ask = world(mail)
     mail.later(1)
-    review = mail.reply(P, ask, "review G-0001", files=[xlsx("Likuiditas Nov.xlsx")])
+    review = mail.reply(
+        P, ask, "review", files=[xlsx("Likuiditas Nov.xlsx")]
+    )  # leans on the thread
     mail.api.fail_modify.add(review.id)  # the label change after the preview fails
     mail.run("push")
     preview = answers(mail, review)[-1]
@@ -54,3 +56,94 @@ def test_these_words_confirm(mail, text):
     mail.run("push")
     assert mail.task("G-0001").progress == "0.7"
     assert len(answers(mail, confirmed)) == 1
+
+
+# --- Item 3: a command typed with its task ID is applied at once ----------------------------------
+
+UNDO = "Reply UNDO within 24 hours to reverse it."
+
+
+def test_progress_typed_with_its_id_is_applied_at_once_and_undone_by_undo(mail):
+    ask = world(mail)
+    mail.later(1)
+    sent = mail.reply(P, ask, "G-0001 70")
+    mail.run("push")
+    [said] = answers(mail, sent)
+    assert said.text.startswith("G-0001 progress 70%.") and UNDO in said.text
+    assert "Reply YES" not in said.text and mail.task("G-0001").progress == "0.7"
+    mail.later(1)
+    undo = mail.reply(P, said, "UNDO")  # UNDO is itself the answer: no YES either
+    mail.run("push")
+    assert "Undone on G-0001" in answers(mail, undo)[-1].text
+    assert mail.task("G-0001").progress in ("", "0", "0.0")
+
+
+def test_review_typed_with_its_id_is_sent_at_once_with_its_file(mail):
+    ask = world(mail)
+    mail.later(1)
+    sent = mail.reply(P, ask, "review G-0001", files=[xlsx("Likuiditas Nov.xlsx")])
+    mail.run("push")
+    [said] = answers(mail, sent)
+    assert "(file: Likuiditas Nov.xlsx)" in said.text and UNDO in said.text
+    assert mail.task("G-0001").status == "In Review"
+    assert mail.last(J, "review requested").file_names == ["Likuiditas Nov.xlsx"]
+
+
+def test_review_with_no_file_anywhere_is_refused_and_changes_nothing(mail):
+    ask = world(mail)
+    mail.later(1)
+    sent = mail.reply(P, ask, "review G-0001")  # nothing to review
+    mail.run("push")
+    assert "Attach the file" in answers(mail, sent)[-1].text
+    assert mail.task("G-0001").status == "In Progress"
+    assert not [m for m in mail.inbox(J) if "review requested" in m.subject]
+
+
+def test_approve_and_return_apply_at_once_and_say_they_cannot_be_undone(mail):
+    ask = world(mail)
+    mail.later(1)
+    review = mail.reply(P, ask, "review G-0001", files=[xlsx("Likuiditas Nov.xlsx")])
+    mail.run("push")
+    request = mail.last(J, "review requested")
+    mail.later(1)
+    verdict = mail.reply(J, request, "return G-0001 fix the totals on page 3")
+    mail.run("push")
+    [said] = answers(mail, verdict)
+    assert "Reply YES" not in said.text and "can't be undone" in said.text
+    assert mail.task("G-0001").status == "Returned"
+    assert answers(mail, review)  # the Doer's own answer was the "sent for review" one
+
+
+def test_the_refusal_comes_before_anything_is_applied(mail):
+    """C13 / C14: nothing to confirm, nothing changed, the reason at once."""
+    ask = world(mail)
+    mail.store.update_task("G-0001", {"Support": "Staff D", "Due date": "2026-12-04"})
+    mail.later(1)
+    support = mail.reply(D, ask, "review G-0001", files=[xlsx("Likuiditas Nov.xlsx")])
+    mail.run("push")
+    assert "only Staff P can do that" in answers(mail, support)[-1].text
+    mail.later(1)
+    same_day = mail.reply(P, ask, "extension G-0001 4 Dec 2026")  # the due date itself
+    mail.run("push")
+    assert "is not later than the due date" in answers(mail, same_day)[-1].text
+    assert mail.task("G-0001").status == "In Progress"
+
+
+def test_plain_words_read_by_the_ai_still_get_a_preview_and_wait_for_yes(mail):
+    ask = world(mail)
+    mail.ai.reads(intent="progress", progress=60, confidence=0.9)
+    mail.later(1)
+    sent = mail.reply(P, ask, "udah 60% tinggal formatting")
+    mail.run("push")
+    assert "Reply YES to confirm" in answers(mail, sent)[-1].text
+    assert mail.task("G-0001").progress in ("", "0", "0.0")
+
+
+def test_a_new_email_that_starts_with_a_command_word_but_says_more_is_not_applied(mail):
+    world(mail)
+    mail.later(1)
+    body = "G-0001 70\n\nAlso please log the new circular from the regulator as a request."
+    sent = mail.send(P, "Weekly note", body)
+    mail.run("push")
+    assert "Reply YES to confirm" in answers(mail, sent)[-1].text  # NO would log it (D15)
+    assert mail.task("G-0001").progress in ("", "0", "0.0")

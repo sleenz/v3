@@ -115,9 +115,13 @@ def test_an_update_in_any_shape_reaches_its_task(mail, kind, shape, ai):
     sent = write(mail, shape, P, got, kind.task, text)
     mail.run("backup")
     [answer] = mail.replies_to(sent)
-    assert state(mail) == before  # nothing before YES
-    assert f"Progress {kind.task}: 0% → 70%" in answer.text and other not in answer.text
-    confirm(mail, P, sent)
+    if shape == "new_email":  # "G-0001 70" names its task: applied at once, with the UNDO line
+        assert f"{kind.task} progress 70%." in answer.text and other not in answer.text
+        assert "Reply UNDO within 24 hours to reverse it." in answer.text
+    else:  # "70%" leans on the thread: before → after, then YES
+        assert state(mail) == before  # nothing before YES
+        assert f"Progress {kind.task}: 0% → 70%" in answer.text and other not in answer.text
+        confirm(mail, P, sent)
     after = state(mail)
     assert after[kind.task][1] == "0.7" and after[other] == before[other]
     if kind.name in UNACCEPTED:  # the Doer's update is their YES to the assignment (C11)
@@ -133,13 +137,10 @@ def _review_email(mail: Mail) -> Received:
 
 @pytest.mark.parametrize("ai", ["up", "down"])
 @pytest.mark.parametrize(
-    ("line", "preview"),
-    [
-        ("approve G-0001", "Status G-0001: In Review → Approved"),
-        ("return G-0001 the totals are wrong", "Status G-0001: In Review → Returned"),
-    ],
+    ("line", "status"),
+    [("approve G-0001", "Approved"), ("return G-0001 the totals are wrong", "Returned")],
 )
-def test_the_reviewers_verdict_in_the_review_thread(mail, ai, line, preview):
+def test_the_reviewers_verdict_in_the_review_thread(mail, ai, line, status):
     review = _review_email(mail)
     if ai == "down":
         mail.ai.down()
@@ -147,7 +148,9 @@ def test_the_reviewers_verdict_in_the_review_thread(mail, ai, line, preview):
     mail.run("backup")
     answers = mail.replies_to(sent)
     assert answers, "no answer"
-    assert preview in answers[0].text and "Reply YES" in answers[0].text
+    assert "Reply YES" not in answers[0].text  # typed with its ID: applied at once
+    assert mail.task("G-0001").status == status
+    assert "can't be undone" in answers[0].text  # the notices are out (decision 9)
 
 
 @pytest.mark.parametrize("ai", ["up", "down"])
@@ -164,7 +167,8 @@ def test_the_managers_extension_decision_in_its_thread(mail, ai):
     mail.run("backup")
     answers = mail.replies_to(sent)
     assert answers, "no answer"
-    assert "Reply YES" in answers[0].text and "G-0001" in answers[0].text
+    assert "Reply YES" not in answers[0].text and "G-0001" in answers[0].text
+    assert str(mail.task("G-0001").due_date) == "2026-12-11"
 
 
 # --- a reminder that lists two tasks ----------------------------------------------------------
