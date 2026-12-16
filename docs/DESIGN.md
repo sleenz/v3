@@ -1278,3 +1278,48 @@ Asked by the owner on 15 Dec 2026. End-to-end tests in `tests/test_e2e_followups
   matching without Gemini only knows the person's own open tasks: the Manager asking about
   someone else's task by title without Gemini gets the help text or the NEW question, not its
   status (`status G-xxxx` always works).
+
+## 33. Images in a request: only a clear signature logo is dropped (live bug G-0014, 16 Dec 2026)
+
+G-0014: the Manager attached a reference image to a PROMPT request. It was not in `Files` and
+not sent to the Doer. Cause: M1 (section 30) dropped every image under 100 KB, with no check
+that it was inline or in a signature, so a small screenshot was taken for a logo. Code:
+`app/extract/attachments.py` (pure), used by `_real_files` in `app/gmail.py`.
+
+- **An image is dropped only when all of these hold:** (1) under 30 KB; (2) inline: the email's
+  HTML shows it (`<img src="cid:…">` with its Content-ID) and it was not sent as a regular
+  attachment (Content-Disposition `attachment`); (3) every place the HTML shows it is a
+  signature block (Gmail `gmail_signature`, Outlook `Signature`, or below a sign-off line such
+  as "Best regards," / "Terima kasih," / "--", or below a line that is the sender's own name,
+  within about 800 characters) or an earlier message quoted in a reply; (4) for the weaker
+  "below a sign-off or name" evidence only: the sender's own text does not point at an image
+  ("gambar", "screenshot", "image", "foto", "picture").
+- **Kept, always:** a regular attachment (whatever its name or size, even `image001.png`); an
+  image pasted into the text above the signature; an image the HTML does not show; any image
+  in the text of a forwarded request; anything the rule cannot place. When in doubt, keep.
+  Gmail gives every attachment a Content-ID, so a Content-ID alone never means "inline".
+- **Where it applies:** the request's files (`Files` cell, the acknowledgement), the files sent
+  with the assignment email and by `files G-xxxx`, a review file, and an update's attachment
+  check. `parse_message` also keeps an image part that has no filename (some clients).
+- **Deviation from the wording of the request, decided here:** "see attached" / "lihat
+  lampiran" / "terlampir" do NOT rescue an image that sits in an explicit signature block. They
+  point at the attached files, which are kept anyway; if they rescued the sender's logo, almost
+  every sender (everyone has a logo) would always have "a file", and the flag below could
+  never fire. Image words (gambar, screenshot, image, foto) rescue an image only when its
+  place is the weaker "below a sign-off" one.
+- **"Mentioned attachment not found" (flag).** When a request email's text (the sender's note,
+  the forwarded text, a PROMPT) says something is attached (attached, attachment, enclosed,
+  lampiran, terlampir, dilampirkan, melampirkan) and no file was kept, the task gets this flag.
+  The Manager's acknowledgement adds "Heads-up: the email says something is attached, but no
+  file came through. Check the original email and ask the sender for the file." and the Doer's
+  assignment email adds the same as "Note:". Not flagged: a confidentiality footer ("any
+  attachment(s) … confidential"), and text that links to a shared file (Drive, Docs,
+  SharePoint, OneDrive, Dropbox, WeTransfer). Email only.
+- **Limits.** A logo pasted into a signature with no signature block, no sign-off and no name
+  line (logo above the name) cannot be told from a picture and stays a file (one extra file;
+  tested). Outlook's reply-history header is not recognised, so a logo in such a quote is
+  dropped only when it also sits under a sign-off. The rule was tested on Gmail-web and
+  Outlook-style HTML built by the test harness, not on the mail apps' real output.
+- **Fixing an old task.** `files G-xxxx` re-reads the original email in the bot mailbox (not
+  the `Files` cell), so once this is deployed it returns the image for a task logged before.
+  The `Files` cell is not editable by prompt (section 29); it is changed by hand in the Sheet.
