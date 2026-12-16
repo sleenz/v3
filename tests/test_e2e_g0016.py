@@ -10,7 +10,7 @@ import re
 
 import pytest
 
-from tests.e2e_world import DAY, D, J, P, accepted, at, in_review
+from tests.e2e_world import DAY, D, J, K, P, accepted, at, in_review
 from tests.mail_e2e import Mail, Received, _received, xlsx
 
 
@@ -175,3 +175,58 @@ def test_no_email_the_bot_sends_shows_a_template_placeholder(mail):
     sent = [_received(m) for m in mail.api.sent()]
     assert any("return G-0001 fix the totals on page 3" in m.text for m in sent)
     assert not [m.subject for m in sent if TEMPLATE_BRACKETS.search(m.text)]
+
+
+# ---- the G-0016 thread, replayed end to end (fake names, same shape as 16 Dec) ----------------
+
+
+def test_the_g0016_thread_review_return_review_approve_and_submit_by_whatsapp(mail):
+    """Gwen (P) sends G-0001 for review with "Yes!", the reviewer returns it with the template's
+    brackets still around the notes, she sends it again, it is approved, and she says in plain
+    words that she already submitted it by WhatsApp."""
+    ask = world(mail)
+    mail.later(1)
+    first = mail.reply(P, ask, "review", files=[xlsx("Likuiditas Nov.xlsx")])
+    mail.run("push")
+    preview = answers(mail, first)[-1]
+    assert "Reply YES" in preview.text
+    mail.later(1)
+    yes = mail.reply(P, preview, "Yes!")
+    mail.run("push")
+    assert "sent to" in answers(mail, yes)[-1].text and mail.task("G-0001").status == "In Review"
+    assert (
+        len(mail.inbox(J))
+        and len([m for m in mail.inbox(J) if "review requested" in m.subject]) == 1
+    )
+
+    mail.later(3)
+    request = mail.last(J, "review requested")
+    returned = mail.reply(J, request, "return G-0001 <tolong update tanggalnya ke 2027>")
+    mail.run("push")
+    assert "Reply YES" not in answers(mail, returned)[-1].text
+    task = mail.task("G-0001")
+    assert task.status == "Returned"
+    assert task.review_notes == "tolong update tanggalnya ke 2027"
+
+    mail.later(10)
+    again = mail.reply(
+        P, mail.last(P, "returned"), "review G-0001", files=[xlsx("Likuiditas Nov v2.xlsx")]
+    )
+    mail.run("push")
+    assert mail.task("G-0001").status == "In Review", answers(mail, again)[-1].text
+    mail.later(3)
+    ok = mail.reply(J, mail.last(J, "review requested"), "approve G-0001")
+    mail.run("push")
+    assert mail.task("G-0001").status == "Approved"
+
+    mail.later(5)
+    said = mail.reply(P, mail.last(P, "approved"), "Already submitted via whatsapp")
+    mail.run("push")
+    shown = answers(mail, said)[-1].text
+    assert "WhatsApp" in shown and "Reply YES" in shown
+    mail.later(1)
+    mail.reply(P, answers(mail, said)[-1], "yes pls")
+    mail.run("push")
+    task = mail.task("G-0001")
+    assert task.status == "Done"
+    assert "How: WhatsApp" in mail.last(K, "submitted").text, ok
