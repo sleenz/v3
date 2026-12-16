@@ -1392,7 +1392,7 @@ sure` were added to `YES_WORDS` (`yes pls`, `ok yes`, `ya sudah`, `iya` were alr
   anywhere (this message, the open question, a link) is refused: "Attach the file to review
   G-0016…".
 - *UNDO.* The reply ends "Reply UNDO within 24 hours to reverse it." **Deviation from the request,
-  for the owner to confirm:** `approve`, `return` and the extension decisions already tell other
+  confirmed by the owner on 16 Dec 2026:** `approve`, `return` and the extension decisions already tell other
   people (the Doer, the Manager) and are `NO_UNDO` since decision 9, so their reply says "This
   can't be undone (the people it concerns were already told)." instead of promising an UNDO that
   would refuse.
