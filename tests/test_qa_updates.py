@@ -202,7 +202,9 @@ def test_new_email_blocked_without_reason_asks_and_changes_nothing():
     ctx = ai_ctx(intent="blocked")
     first = add(ctx, "ATMR report")
     email(ctx, "m-1", f"{first} is stuck")
-    assert last_reply(ctx) == f"What is blocking {first}? Reply: blocked {first} <reason>"
+    assert last_reply(ctx) == (
+        f"What is blocking {first}? Reply, for example: blocked {first} waiting for finance data"
+    )
     assert task(ctx, first).status == "In Progress" and not requests(ctx)
 
 

@@ -500,7 +500,7 @@ def test_approved_listed_every_morning_until_done():
     gmail = FakeGmailClient()
     task_id = add(services, **{"Due date": MONDAY + timedelta(days=20)})
     monday = morning_mail(services, gmail, MONDAY)
-    assert "Approved: submit it, then reply: submitted" in monday and task_id in monday
+    assert "Approved: submit it, then reply, for example: submitted" in monday and task_id in monday
     tuesday = morning_mail(services, gmail, MONDAY + timedelta(days=1))
     assert "Approved: submit it" in tuesday and task_id in tuesday
     submit(services, gmail, task_id, "via email", when=at(MONDAY + timedelta(days=1), 11))
@@ -828,7 +828,7 @@ def test_email_approved_and_returned_notices_tell_the_next_step():
             ),
         )
     approved, returned = sent_to(gmail, "staff.p@example.com")
-    assert first in approved.subject and f"submitted {first} <how and when>" in approved.text
+    assert first in approved.subject and f"submitted {first} via email today 15:00" in approved.text
     assert "Review notes: Tambah tabel 3" in returned.text
     assert f"review {second}" in returned.text
 

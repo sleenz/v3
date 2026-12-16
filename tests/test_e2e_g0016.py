@@ -6,10 +6,12 @@ names the live symptom it replays; the fake mailbox keeps real MIME, threads and
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from tests.e2e_world import DAY, D, J, P, accepted, at
-from tests.mail_e2e import Mail, Received, xlsx
+from tests.e2e_world import DAY, D, J, P, accepted, at, in_review
+from tests.mail_e2e import Mail, Received, _received, xlsx
 
 
 def world(mail: Mail) -> Received:
@@ -147,3 +149,29 @@ def test_a_new_email_that_starts_with_a_command_word_but_says_more_is_not_applie
     mail.run("push")
     assert "Reply YES to confirm" in answers(mail, sent)[-1].text  # NO would log it (D15)
     assert mail.task("G-0001").progress in ("", "0", "0.0")
+
+
+# ---- item 4: no bot email shows a template placeholder -----------------------------------------
+
+TEMPLATE_BRACKETS = re.compile(
+    r"<(?:reason|how and when|what to change|what to fix|notes?|name|alasan|cara dan waktu|nama)>"
+)
+
+
+def test_a_command_typed_with_its_template_brackets_is_read_without_them():
+    from app.commands import parse_command
+
+    typed = parse_command("return G-0016 <tolong update tanggalnya ke 2027>")
+    assert typed is not None and typed.value == "tolong update tanggalnya ke 2027"
+    for text in ("return G-0016 <what to change>", "blocked G-0016 <reason>"):
+        blank = parse_command(text)
+        assert blank is not None and blank.value == ""
+    assigned = parse_command("assign G-0016 to <Budi>")
+    assert assigned is not None and assigned.value == "Budi"
+
+
+def test_no_email_the_bot_sends_shows_a_template_placeholder(mail):
+    in_review(mail)  # acceptance, assignment and the review request are all sent by now
+    sent = [_received(m) for m in mail.api.sent()]
+    assert any("return G-0001 fix the totals on page 3" in m.text for m in sent)
+    assert not [m.subject for m in sent if TEMPLATE_BRACKETS.search(m.text)]

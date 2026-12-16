@@ -307,7 +307,7 @@ def notify(
             "",
             "Reply to this email with the first line:",
             f"  approve {task.id}",
-            f"  return {task.id} <what to change>",
+            f"  return {task.id} fix the totals on page 3",
             "",
             link,
         ]
@@ -329,8 +329,9 @@ def notify(
             lines += ["", f"Review notes: {task.review_notes}"]
         if event == "approved":
             next_line = (
-                f"When you have submitted it, reply: submitted {task.id} <how and when>, "
-                "e.g. hardcopy to OJK today 15:30 (a file as proof is optional)."
+                f"When you have submitted it, reply, for example: submitted {task.id} via email "
+                f"today 15:00 or submitted {task.id} hardcopy to OJK today 15:30 "
+                "(a file as proof is optional)."
             )
         else:
             next_line = f"Revise it, then reply: review {task.id} (attach the new file)."
@@ -373,7 +374,7 @@ def notify(
             f"Due: {due}",
             "",
             "To hand it to someone else, reply with the first line:",
-            f"  assign {task.id} to <name>",
+            f"  assign {task.id} to Budi",
             "(they are asked to accept it), or change Doer and Status in the sheet.",
             "",
             link,
@@ -669,7 +670,9 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
             return CommandResult(f"{task.id} approved. {task.doer} is told.", task.id, changed=True)
         if not command.value.strip():
             return CommandResult(
-                f"Add what to change: return {task.id} <notes>. Nothing changed.", task.id
+                f"Add what to change, for example: return {task.id} fix the totals on page 3. "
+                "Nothing changed.",
+                task.id,
             )
         _apply(
             ctx,
@@ -695,7 +698,10 @@ def _run(command: Command, ctx: CommandContext) -> CommandResult:
     if command.name == "blocked":
         reason = command.value.strip()
         if not reason:
-            return CommandResult(f"What is blocking it? blocked {task.id} <reason>.", task.id)
+            return CommandResult(
+                f"What is blocking it? For example: blocked {task.id} waiting for finance data.",
+                task.id,
+            )
         stamp = f"Blocked {now:%d %b %Y} by {actor.name}: {reason}"
         notes = f"{task.notes}\n{stamp}" if task.notes else stamp
         _apply(ctx, task, "Blocked", {"Status": "On Hold", "Notes": notes}, "blocked", reason)

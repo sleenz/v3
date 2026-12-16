@@ -245,7 +245,7 @@ def rule_label(rule: str, config: AppConfig) -> str:
         STALE: f"Not updated for {config.stale_after_days}+ days",
         REVIEW_WAITING: "Waiting for your review",
         APPROVED_SUBMIT: (
-            "Approved: submit it, then reply: submitted G-… <how> (email, WhatsApp, hardcopy…)"
+            "Approved: submit it, then reply, for example: submitted G-0012 via email today 15:00"
         ),
         RETURNED_REVISE: (
             "Returned with feedback: revise and send review G-… again (status G-… shows the notes)"

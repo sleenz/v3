@@ -546,8 +546,8 @@ def task_hint(task_id: str) -> str:
         "its notes). Reply with one line, for example:",
         f"  review {task_id}   (attach the file)",
         f"  {task_id} 70   (progress)",
-        f"  blocked {task_id} <reason>",
-        f"  submitted {task_id} <how and when>",
+        f"  blocked {task_id} waiting for finance data",
+        f"  submitted {task_id} via email today 15:00",
         f"  status {task_id}",
     ])  # fmt: skip
 
@@ -1046,7 +1046,9 @@ def _stray_answer(
 
 
 ASK_BY_EMAIL = {
-    "blocked_reason": "What is blocking {task}? Reply: blocked {task} <reason>",
+    "blocked_reason": (
+        "What is blocking {task}? Reply, for example: blocked {task} waiting for finance data"
+    ),
     "extension_date": "Which new date for {task}? Reply: extend {task} 20 Nov",
     "done_proof": "Attach the proof and reply: done {task}",
     "review_file": "Which file should the reviewer check? Reply with the file attached, e.g. "
