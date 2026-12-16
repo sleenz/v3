@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import escape
 from typing import Protocol
 
+from app.extract.attachments import MENTIONED_ATTACHMENT_FLAG
 from app.models import Attachment, OutgoingEmail, StaffMember, Task, TaskResult
 from app.route import find_person
 
@@ -58,6 +59,12 @@ def with_files(email: OutgoingEmail, files: list[Attachment]) -> OutgoingEmail:
     )
 
 
+MISSING_FILE_NOTE = (
+    "the email says something is attached, but no file came through. Check the original "
+    "email and ask the sender for the file."
+)
+
+
 def assignment_subject(task: Task) -> str:
     return f"[GRC] {task.id} – {task.title} (due {_date(task)})"
 
@@ -96,11 +103,14 @@ def assignment_email(task: Task, staff: list[StaffMember], sheet_url: str) -> Ou
     if task.ai_summary:
         rows.append(("AI summary", task.ai_summary))
     links = [("Files", task.files or "-"), ("Sheet", sheet_url)]
+    missing = MENTIONED_ATTACHMENT_FLAG in task.flags
 
     text_lines = [f"You have been assigned {task.id}.", ""]
     text_lines += [f"{label}: {value}" for label, value in rows]
     if deliverables:
         text_lines += ["Deliverables:", *(f"  - {item}" for item in deliverables)]
+    if missing:
+        text_lines += ["", f"Note: {MISSING_FILE_NOTE}", ""]
     text_lines += [f"{label}: {value}" for label, value in links]
     text_lines += ["", DIVIDER, "Original message", DIVIDER, task.original_message]
 
@@ -120,9 +130,10 @@ def assignment_email(task: Task, staff: list[StaffMember], sheet_url: str) -> Ou
         for label, url in links
         if url.startswith("http")
     )
+    html_missing = f"<p><b>Note:</b> {escape(MISSING_FILE_NOTE)}</p>" if missing else ""
     html = (
         f"<p>You have been assigned <b>{escape(task.id)}</b>.</p>"
-        f"<table cellpadding='4'>{html_rows}</table>{html_deliverables}{html_links}"
+        f"<table cellpadding='4'>{html_rows}</table>{html_deliverables}{html_missing}{html_links}"
         "<hr><p><b>Original message</b></p>"
         f"<pre style='white-space:pre-wrap;font-family:inherit'>"
         f"{escape(task.original_message)}</pre>"
@@ -150,6 +161,11 @@ def acknowledgement_email(result: TaskResult, original: HasSender) -> OutgoingEm
         f"Due: {result.due_date:%d %b %Y}" if result.due_date else "Due: not set",
         f"Flags: {'; '.join(result.flags) if result.flags else 'none'}",
         f"Files: {result.files_url or 'none'}",
+        *(
+            ["", f"Heads-up: {MISSING_FILE_NOTE}"]
+            if MENTIONED_ATTACHMENT_FLAG in result.flags
+            else []
+        ),
         "",
         f"{result.next_step or 'Waiting for manager approval.'} "
         "This is an automatic reply from the GRC tracker.",
