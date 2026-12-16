@@ -154,3 +154,23 @@ def test_a_small_image_sent_for_review_is_the_review_file(mail):
     assert mail.task("G-0001").status == "In Review"
     review = mail.last(J, "review requested")
     assert review.file_names == ["check.png"] and review.files[0][2] == shot[2]
+
+
+# --- getting the image to the Doer afterwards (G-0014) --------------------------------------------
+
+
+def test_files_command_sends_the_original_image_even_when_the_files_cell_is_empty(mail):
+    """After the fix, `files G-0001` re-reads the original email in the bot mailbox, so a task
+    logged while the old rule dropped the image (an empty `Files` cell) still gets it."""
+    from tests.e2e_world import set_cells
+
+    image = png("Reference layout.png", 22_000)
+    request(mail, "Please follow the layout in the reference image attached.", files=[image])
+    set_cells(mail, "G-0001", {"Files": ""})  # as G-0014 was logged
+    at(mail, DAY, 13, 0)
+    asked = mail.send(P, "Files", "files G-0001")
+    mail.run("backup")
+    [answer] = mail.replies_to(asked)
+    assert answer.text.startswith("Files for G-0001: Reference layout.png")
+    assert answer.file_names == ["Reference layout.png"] and answer.files[0][2] == image[2]
+    assert mail.task("G-0001").files == ""  # nothing in the Sheet changed
