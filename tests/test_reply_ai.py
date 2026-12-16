@@ -168,7 +168,7 @@ def test_the_rules_take_over(ai, ai_on):
     first = add(ctx, "ATMR report", 3)
     found = understand(f"progress {first} 70", staff_a(ctx), [task(ctx, first)], None, ai,
                        ai_on, False, MONDAY)  # fmt: skip
-    assert found.via == "rules" and found.kind == "change"
+    assert found.via == "rules" and found.kind == "now"  # typed with its ID: applied at once
     got = (found.command.name, found.command.task_id, found.command.value)
     assert got == ("progress", first, "70")
     assert understand("setengah jalan", staff_a(ctx), [task(ctx, first)], None, ai, ai_on,

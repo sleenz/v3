@@ -86,10 +86,17 @@ def answered(mail: Mail, stored: Stored) -> Received:
     return answer
 
 
+UNDO_NOTE = "\n\nReply UNDO within 24 hours to reverse it.\n"  # a typed command answer ends so
+
+
 def confirm(mail: Mail, person: Person, stored: Stored) -> Stored:
-    """Reply YES to the bot's "Reply YES to confirm" answer to `stored`."""
+    """Reply YES to the bot's "Reply YES to confirm" answer to `stored`. A command typed with its
+    task ID is applied at once (G-0016), so its answer has nothing to confirm: no YES is sent."""
     mail.later(2)
-    yes = mail.reply(person, answered(mail, stored), "YES")
+    shown = answered(mail, stored)
+    if "Reply YES to confirm" not in shown.text:
+        return stored
+    yes = mail.reply(person, shown, "YES")
     mail.run("backup")
     return yes
 
@@ -142,7 +149,7 @@ def confirmation(mail: Mail) -> Received:
     """The bot's "Reply YES to confirm" after the Doer's progress update."""
     ask = accepted(mail)
     at(mail, DAY, 15, 0)
-    sent = mail.reply(P, ask, "G-0001 70")
+    sent = mail.reply(P, ask, "70%")  # no task ID: the thread says which task, so it waits
     mail.run("backup")
     preview = answered(mail, sent)
     assert "Reply YES" in preview.text, preview.text

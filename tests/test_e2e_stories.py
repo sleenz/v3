@@ -29,6 +29,7 @@ from datetime import date, datetime
 
 import pytest
 
+from tests.e2e_world import UNDO_NOTE
 from tests.gmail_api_fake import Stored
 from tests.mail_e2e import Mail, Person, Received, backend, staff, xlsx
 
@@ -287,8 +288,10 @@ def test_story2_accept_decline_and_reassign(mail, ai):
     assert declined.subject.startswith("[GRC] G-0002 – declined") and "on leave" in declined.text
     at(mail, 10, 20)
     reassign = says(mail, K, declined, "assign G-0002 to Staff D", "down" if ai == "down" else "up")
-    assert "Serahkan G-0002: doer Staff Q → Staff D" in answer(mail, reassign).text
-    assert yes(mail, K, reassign).text.startswith("G-0002 goes to Staff D")
+    assert answer(mail, reassign).text == (  # typed with its ID: applied at once
+        "G-0002 goes to Staff D; they get the files and are asked YES or NO." + UNDO_NOTE
+    )
+    assert mail.task("G-0002").doer == "Staff D"
     at(mail, 10, 25)
     mail.changes()  # the change job (every few minutes) sends Staff D the files and question
     email = mail.last(D, "G-0002")
@@ -311,9 +314,8 @@ def test_story3_progress_in_plain_words(mail):
 
 def test_story3_with_gemini_down_the_fixed_command_works(mail):
     ask = accepted(mail, "down")
-    sent = says(mail, C, ask, "G-0001 50", "down")
-    assert "Progress G-0001: 0% → 50%" in answer(mail, sent).text
-    yes(mail, C, sent)
+    sent = says(mail, C, ask, "G-0001 50", "down")  # typed with its ID: applied at once
+    assert answer(mail, sent).text == "G-0001 progress 50%." + UNDO_NOTE
     assert mail.task("G-0001").progress == "0.5"
 
 
@@ -405,10 +407,14 @@ DONE = "I'm done, here's the file, please ask Staff K for review"
 POSITION = "Data Posisi November.xlsx"
 
 
-def _sent_for_review(mail: Mail, sent: Stored) -> None:
-    preview = answer(mail, sent).text
-    assert "Kirim G-0001 untuk review" in preview and f"(file: {POSITION})" in preview
-    assert yes(mail, P, sent).text == "G-0001 sent to Staff K for review.\n"
+def _sent_for_review(mail: Mail, sent: Stored, at_once: bool = False) -> None:
+    sent_for_review = f"G-0001 sent to Staff K for review (file: {POSITION})."
+    if at_once:  # "review G-0001" typed with its ID
+        assert answer(mail, sent).text == sent_for_review + UNDO_NOTE
+    else:  # plain words: before -> after, then YES
+        preview = answer(mail, sent).text
+        assert "Kirim G-0001 untuk review" in preview and f"(file: {POSITION})" in preview
+        assert yes(mail, P, sent).text == sent_for_review + "\n"
     assert mail.task("G-0001").status == "In Review"
     assert mail.last(K, "review requested").file_names == [POSITION]  # THAT file, nothing else
     assert [t.id for t in mail.tasks() if t.id.startswith("G-")] == ["G-0001"]
@@ -424,7 +430,8 @@ def test_story6_done_with_the_file_goes_to_review(mail):
 def test_story6_with_gemini_down_the_fixed_command_works(mail):
     ask = cindy(mail, "down")
     at(mail, 15, 9)
-    _sent_for_review(mail, says(mail, P, ask, "review G-0001", "down", files=[xlsx(POSITION)]))
+    _sent_for_review(mail, says(mail, P, ask, "review G-0001", "down", files=[xlsx(POSITION)]),
+                     at_once=True)  # fmt: skip
 
 
 def test_story6_with_gemini_down_the_plain_words_still_go_to_review(mail):
@@ -559,8 +566,7 @@ def test_story10_support_may_update_progress(mail, ai):
     at(mail, 11, 0)
     sent = mail.send(M, "G-0001", "G-0001 60")
     mail.run("push")
-    assert "Progress G-0001: 0% → 60%" in answer(mail, sent).text
-    assert yes(mail, M, sent).text == "G-0001 progress 60%.\n"
+    assert answer(mail, sent).text == "G-0001 progress 60%." + UNDO_NOTE  # typed with its ID
     assert mail.task("G-0001").progress == "0.6"
 
 

@@ -10,6 +10,7 @@ The Google API sits behind `SheetsBackend`; `GoogleSheetsBackend` is the real on
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -91,6 +92,16 @@ class SheetsBackend(Protocol):
     def clear(self, range_: str) -> None: ...
 
 
+logger = logging.getLogger("grc.sheets")
+TAB_TTL_SECONDS = 60.0
+_API_CALLS = 0  # Sheets API requests made by this process (a message's cost is the difference)
+
+
+def api_call_count() -> int:
+    """How many Sheets API requests this process has made so far (for the per-message log)."""
+    return _API_CALLS
+
+
 class GoogleSheetsBackend:
     """Sheets API v4 through google-api-python-client, one client per thread."""
 
@@ -125,13 +136,17 @@ class GoogleSheetsBackend:
     def _execute(self, request: Any) -> Any:
         from googleapiclient.errors import HttpError
 
+        global _API_CALLS
         for attempt in range(self.MAX_TRIES):
+            _API_CALLS += 1
             try:
                 return request.execute()
             except HttpError as error:
                 status = getattr(error.resp, "status", None)
                 if status not in (429, 500, 503) or attempt == self.MAX_TRIES - 1:
                     raise
+                logger.warning("sheets_backoff", extra={"status": status, "attempt": attempt + 1,
+                                                        "wait_s": 2**attempt})  # fmt: skip
                 self._sleep(2**attempt)
         raise AssertionError("unreachable")
 
@@ -313,6 +328,18 @@ class SheetStore:
         self._audit_header: list[str] = []
         self._config: AppConfig | None = None
         self._staff: list[StaffMember] | None = None
+        self._seen_tabs: dict[str, float] = {}  # tab name -> when it was last seen to exist
+
+    def _has_tab(self, name: str) -> bool:
+        """Does the tab exist? A tab seen in the last minute is not asked about again: every
+        service-tab read used to cost a second request just to list the tab names. A missing tab
+        is never remembered, so an admin who adds it is noticed at once."""
+        now = time.monotonic()
+        if now - self._seen_tabs.get(name, -TAB_TTL_SECONDS) < TAB_TTL_SECONDS:
+            return True
+        titles = set(self._backend.sheet_titles())
+        self._seen_tabs = {title: now for title in titles}
+        return name in titles
 
     # Loading ---------------------------------------------------------------------------------
 
@@ -411,7 +438,7 @@ class SheetStore:
         No tab: nothing to create. A missing column stops the whole tab; a bad row is skipped
         and named (tab, row and column, never the value), so one typo cannot hold up the rest.
         """
-        if RECURRING not in set(self._backend.sheet_titles()):
+        if not self._has_tab(RECURRING):
             return [], []
         [values] = self._backend.get([quote_tab(RECURRING)])
         tab = TabData.from_values(RECURRING, values)
@@ -646,7 +673,7 @@ class SheetStore:
 
     def _fresh_wa_pending(self) -> TabData:
         """`_wa_pending`, re-read: drafts change between messages that arrive seconds apart."""
-        if WA_PENDING not in set(self._backend.sheet_titles()):
+        if not self._has_tab(WA_PENDING):
             raise SchemaError([f"missing tab {WA_PENDING}"])
         [values] = self._backend.get([quote_tab(WA_PENDING)])
         tab = TabData.from_values(WA_PENDING, values)
@@ -677,7 +704,7 @@ class SheetStore:
     def _fresh_service(self, name: str) -> TabData:
         """A hidden service tab, re-read (another run may have written it). Missing tab or
         column: SchemaError naming it, so /health and the job say what to add."""
-        if name not in set(self._backend.sheet_titles()):
+        if not self._has_tab(name):
             raise SchemaError([f"missing tab {name}"])
         [values] = self._backend.get([quote_tab(name)])
         tab = TabData.from_values(name, values)
@@ -703,7 +730,7 @@ class SheetStore:
 
     def _service_header(self, name: str) -> TabData:
         """A service tab's header row, read fresh, without its rows (for appending)."""
-        if name not in set(self._backend.sheet_titles()):
+        if not self._has_tab(name):
             raise SchemaError([f"missing tab {name}"])
         [values] = self._backend.get([quote_tab(name) + "!1:1"])
         tab = TabData.from_values(name, values[:1])

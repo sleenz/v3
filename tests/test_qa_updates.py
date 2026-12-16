@@ -202,7 +202,9 @@ def test_new_email_blocked_without_reason_asks_and_changes_nothing():
     ctx = ai_ctx(intent="blocked")
     first = add(ctx, "ATMR report")
     email(ctx, "m-1", f"{first} is stuck")
-    assert last_reply(ctx) == f"What is blocking {first}? Reply: blocked {first} <reason>"
+    assert last_reply(ctx) == (
+        f"What is blocking {first}? Reply, for example: blocked {first} waiting for finance data"
+    )
     assert task(ctx, first).status == "In Progress" and not requests(ctx)
 
 
@@ -248,25 +250,25 @@ def test_new_email_review_with_a_file_then_yes_emails_the_reviewer():
 
 
 @pytest.mark.parametrize(
-    ("sender", "body", "status", "shown"),
+    ("sender", "body", "status", "after", "said"),
     [
-        (K_MAIL, "assign G-0001 to Staff P", "In Progress",
-         "Serahkan G-0001: doer Staff A → Staff P"),
-        (K_MAIL, "approve G-0001", "In Review",
-         "Approve G-0001 – Status G-0001: In Review → Approved"),
-        (K_MAIL, "return G-0001 fix table 3", "In Review",
-         "Kembalikan G-0001 – Status G-0001: In Review → Returned: fix table 3"),
-        (A_MAIL, "progress G-0001 10", "Not Started",
-         "Progress G-0001: 40% → 10% (status → In Progress)"),
+        (K_MAIL, "assign G-0001 to Staff P", "In Progress", "In Progress",
+         "G-0001 is now with Staff P"),
+        (K_MAIL, "approve G-0001", "In Review", "Approved", "G-0001 approved"),
+        (K_MAIL, "return G-0001 fix table 3", "In Review", "Returned", "G-0001 returned"),
+        (A_MAIL, "progress G-0001 10", "Not Started", "In Progress", "G-0001 progress 10%."),
     ],
     ids=["assign", "approve", "return", "not-started"],
 )  # fmt: skip
-def test_command_confirmations_show_before_and_after(sender, body, status, shown):
+def test_commands_typed_with_their_id_apply_at_once(sender, body, status, after, said):
+    """G-0016: no YES for a fixed command with its task ID; the reply ends with how to undo it."""
     ctx = context()
     add(ctx, "ATMR report", Status=status)
     email(ctx, "m-1", body, sender=sender)
-    assert shown in last_reply(ctx)
-    assert task(ctx, "G-0001").status == status
+    reply = last_reply(ctx)
+    assert said in reply and "Reply YES" not in reply
+    assert "Reply UNDO within 24 hours to reverse it." in reply or "can't be undone" in reply
+    assert task(ctx, "G-0001").status == after
 
 
 # --- 2. YES / NO edge cases ----------------------------------------------------------------------
@@ -350,7 +352,7 @@ def test_a_second_proposal_replaces_the_first():
 def test_an_email_yes_does_not_confirm_a_whatsapp_proposal():
     ctx = context()
     first = add(ctx, "ATMR report")
-    handle_message(wa_text(f"{first} 70"), ctx)
+    handle_message(wa_text("70%"), ctx)
     assert ctx.wa.buttons[-1][1].startswith(f"Progress {first}: 40% → 70%")
     email(ctx, "m-1", "Yes", subject="Re: Update")
     assert task(ctx, first).progress_value == 0.4
@@ -360,7 +362,7 @@ def test_decimal_progress_confirmation_matches_what_is_written():
     ctx = context()
     first = add(ctx, "ATMR report")
     bot_thread(ctx, first)
-    in_thread(ctx, "e-1", f"{first} 0.5")
+    in_thread(ctx, "e-1", "progress 0.5")
     shown = last_reply(ctx)
     in_thread(ctx, "e-2", "Yes")
     written = round(task(ctx, first).progress_value * 100)
@@ -658,7 +660,6 @@ def test_status_on_whatsapp_unknown_task():
     ("typed", "shown", "value"),
     [
         ("70%", "Progress G-0001: 40% → 70%", 0.7),
-        ("G-0001 70", "Progress G-0001: 40% → 70%", 0.7),
         ("setengah", "Progress G-0001: 40% → 50%", 0.5),
     ],
 )
@@ -704,9 +705,8 @@ def test_undo_in_a_bot_thread_restores_the_old_value():
     in_thread(ctx, "e-1", "70%")
     in_thread(ctx, "e-2", "Yes")
     assert task(ctx, first).status == "In Progress"
-    in_thread(ctx, "e-3", "undo")
-    assert f"Batalkan perubahan terakhir Anda di {first}" in last_reply(ctx)
-    in_thread(ctx, "e-4", "Yes")
+    in_thread(ctx, "e-3", "undo")  # UNDO is itself the answer: reversed at once
+    assert f"Undone on {first}" in last_reply(ctx) and "Reply YES" not in last_reply(ctx)
     saved = task(ctx, first)
     assert saved.status == "Not Started" and not saved.progress_value
 
@@ -731,7 +731,7 @@ def test_a_plain_reply_in_a_bot_thread_goes_to_notes_never_a_request():
 def test_whatsapp_typed_answers_to_a_proposal(answer_text, value, outcome):
     ctx = context()
     first = add(ctx, "ATMR report")
-    assert handle_message(wa_text(f"{first} 70"), ctx) == "confirm_progress"
+    assert handle_message(wa_text("70%"), ctx) == "confirm_progress"
     assert task(ctx, first).progress_value == 0.4
     assert handle_message(wa_text(answer_text), ctx) == outcome
     assert task(ctx, first).progress_value == value
@@ -741,7 +741,7 @@ def test_whatsapp_ya_after_the_task_changed_saves_nothing():
     """Section 32: progress 40% → 70% asked; someone sets 80% before the Ya; nothing saved."""
     ctx = context()
     first = add(ctx, "ATMR report")
-    assert handle_message(wa_text(f"{first} 70"), ctx) == "confirm_progress"
+    assert handle_message(wa_text("70%"), ctx) == "confirm_progress"
     ctx.store.update_task(first, {"Progress": "0.8"})
     assert handle_message(wa_text("ya"), ctx) == "confirm_stale"
     assert task(ctx, first).progress_value == 0.8
@@ -772,11 +772,14 @@ def test_whatsapp_two_open_tasks_give_a_list_then_the_card_reply_proposes():
 
 
 def test_whatsapp_a_new_change_replaces_the_pending_one():
-    ctx = context()
+    ctx = ai_ctx(intent="progress", progress=70)
     first = add(ctx, "ATMR report")
     second = add(ctx, "Stress test")
-    handle_message(wa_text(f"{first} 70"), ctx)
-    handle_message(wa_text(f"{second} 30"), ctx)
+    handle_message(wa_tap(f"card:{first}"), ctx)
+    handle_message(wa_text("udah 70%", context_id=f"btn-{ctx.wa.sent_count}"), ctx)
+    ctx.services.ai.reply = reading(intent="progress", progress=30)
+    handle_message(wa_tap(f"card:{second}"), ctx)
+    handle_message(wa_text("udah 30%", context_id=f"btn-{ctx.wa.sent_count}"), ctx)
     handle_message(wa_tap("cf:yes"), ctx)
     assert task(ctx, first).progress_value == 0.4
     assert task(ctx, second).progress_value == 0.3
@@ -785,9 +788,9 @@ def test_whatsapp_a_new_change_replaces_the_pending_one():
 def test_whatsapp_ubah_then_the_right_value():
     ctx = context()
     first = add(ctx, "ATMR report")
-    handle_message(wa_text(f"{first} 70"), ctx)
+    handle_message(wa_text("70%"), ctx)
     assert handle_message(wa_tap("cf:edit"), ctx) == "confirm_edit"
-    handle_message(wa_text(f"{first} 80"), ctx)
+    handle_message(wa_text("80%"), ctx)
     handle_message(wa_text("ya"), ctx)
     assert task(ctx, first).progress_value == 0.8
 
@@ -798,11 +801,11 @@ def test_whatsapp_ubah_then_the_right_value():
 def test_whatsapp_duplicate_typed_change_after_ya_is_not_applied_again():
     ctx = context()
     first = add(ctx, "ATMR report")
-    handle_message(wa_text(f"{first} 70", message_id="wamid.dup1"), ctx)
+    handle_message(wa_text("70%", message_id="wamid.dup1"), ctx)
     handle_message(wa_tap("cf:yes"), ctx)
     handle_message(wa_tap(f"prog:{first}:90"), ctx)
     assert task(ctx, first).progress_value == 0.9
-    handle_message(wa_text(f"{first} 70", message_id="wamid.dup1"), ctx)  # Meta resends
+    handle_message(wa_text("70%", message_id="wamid.dup1"), ctx)  # Meta resends
     handle_message(wa_tap("cf:yes"), ctx)
     assert task(ctx, first).progress_value == 0.9
 
@@ -819,10 +822,10 @@ def test_whatsapp_duplicate_tap_is_applied_once():
 def test_whatsapp_duplicate_ya_does_not_confirm_a_newer_proposal():
     ctx = context()
     first = add(ctx, "ATMR report")
-    handle_message(wa_text(f"{first} 70"), ctx)
+    handle_message(wa_text("70%"), ctx)
     handle_message(wa_text("ya", message_id="wamid.ya1"), ctx)
     assert task(ctx, first).progress_value == 0.7
-    handle_message(wa_text(f"{first} 90"), ctx)  # a new proposal, not answered yet
+    handle_message(wa_text("90%"), ctx)  # a new proposal, not answered yet
     handle_message(wa_text("ya", message_id="wamid.ya1"), ctx)  # Meta resends the old "ya"
     assert task(ctx, first).progress_value == 0.7
 
@@ -873,7 +876,7 @@ def test_updates_log_no_text_names_emails_or_numbers(caplog):
     ctx.services.ai.reply = reading()
     answer(ctx, "m-2", "Yes")
     email(ctx, "m-3", f"status {first}")
-    handle_message(wa_text(f"{first} 70"), ctx)
+    handle_message(wa_text("70%"), ctx)
     handle_message(wa_text("ya"), ctx)
     secrets = ["confidential", "Secret subject", A_MAIL, "Staff A", "Staff K", K_MAIL,
                A_WA, "5550 0001", "ATMR report"]  # fmt: skip

@@ -42,7 +42,10 @@ def confirm_expiry(now: datetime, config: AppConfig) -> datetime:
     return datetime.combine(day, config.workday_end, tzinfo=now.tzinfo)
 
 
-YES_WORDS = frozenset({"ya", "yes", "y", "ok", "oke", "iya", "betul", "benar", "confirm", "setuju"})
+YES_WORDS = frozenset(
+    {"ya", "yes", "y", "ok", "oke", "okay", "okey", "yep", "yup", "sure", "iya", "betul", "benar",
+     "confirm", "setuju"}
+)  # fmt: skip
 NO_WORDS = frozenset({"batal", "no", "tidak", "cancel", "gak", "nggak", "jangan"})
 _HALF = re.compile(r"^(?:udah\s+|sudah\s+)?(?:setengah(?:\s+jalan)?|half(?:\s*way)?)$", re.I)
 _HELP = frozenset({"help", "bantuan", "menu", "/help", "tolong"})
@@ -347,8 +350,9 @@ def _by_rules(
                         "status"):  # fmt: skip
         return Understanding("now", command, command.task_id or known)
     task_id = command.task_id or context
+    typed_id = command.task_id is not None
     if command.name == "undo":
-        return Understanding("change", Command("undo", command.task_id or known), task_id)
+        return Understanding("now", Command("undo", command.task_id or known), task_id)
     if task_id is None:
         return Understanding("pick", command)
     command = Command(command.name, task_id, command.value)
@@ -360,7 +364,9 @@ def _by_rules(
         return Understanding("ask", task_id=task_id, step="submit_how")  # QA6-B5
     if command.name == "done" and not has_files and not tasks.get(task_id, Task()).link.strip():
         return Understanding("ask", task_id=task_id, step="done_proof")
-    return Understanding("change", command, task_id)
+    return Understanding(
+        "now" if applies_at_once(command, typed_id, text) else "change", command, task_id
+    )
 
 
 # --- What the change says --------------------------------------------------------------------
@@ -448,6 +454,46 @@ def answer(task: Task | None, staff: list[StaffMember], today: date) -> str:
     if task is None:
         return "Tugas yang mana? Kirim ID-nya, mis. status G-0012 atau kapan deadline G-0012?"
     return task_status(task, staff, today)
+
+
+AT_ONCE_MAX_CHARS = 400  # a longer message is prose that starts with a command word
+_NO_VALUE_VERBS = frozenset({"review", "done", "approve", "accept", "decline", "files", "status"})
+
+
+_SIGN_OFF_LINE = re.compile(
+    r"^(?:--\s*|regards|best|kind regards|best regards|thanks|thank you|terima kasih|salam|"
+    r"hormat saya|sent from my)\b",
+    re.IGNORECASE,
+)
+
+
+def only_the_command(text: str) -> bool:
+    """Nothing after the command line reads like a sentence (D15): a new email that says more
+    may be a request. A sign-off and the signature below it, or a name / title / phone block,
+    do not count; a line of three words or more ending in . ! ? does."""
+    lines = []
+    for line in text.splitlines():
+        if _SIGN_OFF_LINE.match(line.strip()):
+            break
+        if line.strip():
+            lines.append(line.strip())
+    return not any(len(line.split()) >= 3 and line[-1] in ".!?" for line in lines[1:])
+
+
+def applies_at_once(command: Command, typed_id: bool, text: str = "") -> bool:
+    """A fixed command typed with its task ID ("review G-0016", "G-0016 70", "return G-0016 …")
+    is applied at once, and so is UNDO (G-0016 live issue 3): the person wrote exactly what to
+    do, so a YES only slows them down. Plain words read by the AI, and commands that lean on the
+    thread for their task, still show before → after and wait for YES. So does a long message
+    that merely starts with a command word ("Review G-0001 again with the new circular and send
+    it by Friday"): that may be a request, and NO logs it as one."""
+    if not needs_confirmation(command):
+        return False
+    if command.name == "undo":
+        return True
+    if not typed_id or len(text.strip()) > AT_ONCE_MAX_CHARS:
+        return False
+    return not (command.name in _NO_VALUE_VERBS and len(command.value.split()) > 4)
 
 
 def needs_confirmation(command: Command) -> bool:

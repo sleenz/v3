@@ -372,16 +372,13 @@ def test_support_on_a_task_waiting_for_approval_changes_nothing():
     assert not result.changed and "waiting for the manager" in result.reply
 
 
-def test_support_by_email_progress_needs_yes_review_is_refused():
+def test_support_by_email_progress_applies_at_once_review_is_refused():
     services, gmail = make()
     task = add(services)
     gmail.add("m-prog", sender_email="staff.a@example.com", subject="update",
               body_text=f"progress {task.id} 40")  # fmt: skip
     process_inbox(gmail, services)
-    assert "Reply YES" in gmail.replies[-1][1].text
-    gmail.add("m-prog-yes", thread_id="thread-m-prog", sender_email="staff.a@example.com",
-              subject="Re: update", body_text="YES")  # fmt: skip
-    process_inbox(gmail, services)
+    assert "Reply UNDO" in gmail.replies[-1][1].text  # typed with its ID: no YES
     assert current(services, task.id).progress_value == 0.4
     gmail.add("m-rev", sender_email="staff.a@example.com", subject="review",
               body_text=f"review {task.id}")  # fmt: skip

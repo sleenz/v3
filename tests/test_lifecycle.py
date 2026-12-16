@@ -433,12 +433,10 @@ def test_whatsapp_and_email_commands_give_the_same_result():
     def yes(i):
         return WAMessage(id=i, sender=LEAD_WA, received_at=now, kind="tap", tap="cf:yes")
 
-    # Section 22: a typed change waits for Ya.
-    assert handle_message(wa("w1", "progress G-0001 40"), ctx) == "confirm_progress"
-    assert handle_message(yes("y1"), ctx) == "confirmed_progress"
+    # A command typed with its task ID is applied at once (G-0016).
+    assert handle_message(wa("w1", "progress G-0001 40"), ctx) == "command_progress"
     proof = WAMedia(id="m-proof", filename="Proof.pdf", mime="application/pdf")
-    assert handle_message(wa("w2", "done G-0001", [proof]), ctx) == "confirm_done"
-    assert handle_message(yes("y2"), ctx) == "confirmed_done"
+    assert handle_message(wa("w2", "done G-0001", [proof]), ctx) == "command_done"
     # Email: the same two commands as replies in the task's thread (no ID needed there),
     # each confirmed with YES.
     store_b = store_with(task(source_id="t1"))
@@ -478,9 +476,7 @@ def test_whatsapp_reply_context_gives_the_task():
     first = WAMessage(
         id="w1", sender=LEAD_WA, received_at=now, kind="text", text="progress G-0001 10"
     )
-    handle_message(first, ctx)
-    yes = WAMessage(id="y1", sender=LEAD_WA, received_at=now, kind="tap", tap="cf:yes")
-    handle_message(yes, ctx)  # section 22: confirmed
+    assert handle_message(first, ctx) == "command_progress"  # typed with its ID: at once
     bot_message = [r for r in store.wa_pending() if r.kind == "sent"][-1]
     assert bot_message.task_id == "G-0001"
     reply = WAMessage(

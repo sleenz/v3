@@ -302,9 +302,24 @@ def healthz() -> dict[str, str] | JSONResponse:
     return JSONResponse(content, status_code=503)
 
 
+_STARTED = time.monotonic()
+
+
 def _gmail_run(
-    runtime: Runtime, job: str, only_if_unread: bool = False
+    runtime: Runtime, job: str, only_if_unread: bool = False, pushed_at: float | None = None
 ) -> dict[str, object] | JSONResponse:
+    # Numbers only: how long the push waited for a free run, and how old this process is (a few
+    # seconds means the run started on a cold instance).
+    waited_ms = round((time.monotonic() - pushed_at) * 1000) if pushed_at is not None else 0
+    age = round(time.monotonic() - _STARTED)
+    logger.info(
+        "gmail_run_start",
+        extra={
+            "job_is_push": pushed_at is not None,
+            "push_wait_ms": waited_ms,
+            "process_age_s": age,
+        },
+    )
     try:
         if only_if_unread and not runtime.gmail.unread_inbox(1):
             # Most pushes are the bot's own label changes: no sheet read when nothing is new.
@@ -327,9 +342,11 @@ def gmail_job(runtime: RuntimeDep) -> dict[str, object] | JSONResponse:
     return result
 
 
-def _push_run(runtime: Runtime) -> None:
+def _push_run(runtime: Runtime, pushed_at: float | None = None) -> None:
     try:
-        INBOX_RUNS.run(lambda: _gmail_run(runtime, "gmail-push", only_if_unread=True))
+        if INBOX_RUNS.run(lambda: _gmail_run(runtime, "gmail-push", True, pushed_at)) is None:
+            # A run was already going: this push waits for it (the run goes round once more).
+            logger.info("gmail_push_deferred")
     except Exception as error:  # nothing is lost: the mail stays unread for the 10-minute job
         logger.error("gmail_push_failed", extra={"error_type": type(error).__name__})
 
@@ -339,7 +356,7 @@ def gmail_push(runtime: RuntimeDep, background: BackgroundTasks) -> Response:
     """Pub/Sub push: Gmail says the Inbox changed (DESIGN section 20). Answered at once, so
     Pub/Sub does not resend; the inbox is read right after the answer. The note itself (the
     mailbox address and a history number) is not needed and not read."""
-    background.add_task(_push_run, runtime)
+    background.add_task(_push_run, runtime, time.monotonic())
     return Response(status_code=204)
 
 

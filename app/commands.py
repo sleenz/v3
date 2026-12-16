@@ -52,7 +52,8 @@ _TASK_VERBS: dict[str, CommandName] = {
     "note": "note", "catatan": "note",
     "accept": "accept", "terima": "accept", "terima tugas": "accept",
     "decline": "decline", "tolak tugas": "decline",
-    "submitted": "submitted", "sudah submit": "submitted",
+    "submitted": "submitted", "submit": "submitted", "submited": "submitted",
+    "sudah submit": "submitted",
     "sudah dikirim": "submitted", "dikirim": "submitted", "terkirim": "submitted",
     "sudah kirim": "submitted",
     "status": "status", "how is": "status", "how's": "status", "gimana": "status",
@@ -81,6 +82,42 @@ class Command:
     value: str = ""  # progress number, return notes, or the person named
 
 
+_TEMPLATE_WORDS = frozenset(
+    {
+        "what to change",
+        "what to fix",
+        "reason",
+        "how and when",
+        "how",
+        "notes",
+        "note",
+        "name",
+        "new date",
+        "date",
+        "alasan",
+        "cara dan waktu",
+        "nama",
+        "tanggal",
+        "catatan",
+    }
+)  # fmt: skip  (the words older bot emails put in < >; copied as they are, they say nothing)
+
+
+def unwrap(text: str) -> str:
+    """ "<tolong update tanggalnya ke 2027>" → "tolong update tanggalnya ke 2027": people keep the
+    brackets of the template they copied. The template's own words ("<reason>") are no answer:
+    they come back empty, so the bot asks for the real one."""
+    value = text.strip()
+    if value.startswith("<"):
+        value = value[1:]
+    if value.endswith(">"):
+        value = value[:-1]
+    value = value.strip()
+    if value.casefold() in _TEMPLATE_WORDS and text.strip() != value:
+        return ""
+    return value
+
+
 def task_id_in(text: str) -> str | None:
     """The first task ID in `text`, as stored (G-0012); "g12" and "G-12" count too."""
     match = _TASK_ID.search(text or "")
@@ -101,9 +138,27 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
 
 
+_SUBMITTED_OPENERS = ("submitted", "submit", "submited", "dikirim", "terkirim")
+_LEAD_IN = re.compile(
+    r"^(?:(?:i|we|saya|kami)(?:'ve|'m| have| am)?|already|just|udah|sudah|telah|tadi|"
+    r"ok(?:ay)?|siap|ya|yes)[\s,]+",
+    re.I,
+)
+
+
+def _without_lead_in(line: str) -> str:
+    """ "Already submitted via whatsapp" → "submitted via whatsapp": a few lead-in words are
+    dropped, and only when a submission verb follows, so no other command changes."""
+    core = line
+    while _LEAD_IN.match(core):
+        core = _LEAD_IN.sub("", core, count=1)
+    first = core.split(" ", 1)[0].strip(",;:").casefold() if core else ""
+    return core if core != line and first in _SUBMITTED_OPENERS else line
+
+
 def parse_command(text: str, has_context: bool = False) -> Command | None:
     """The command in the first line of `text`, or None when it is not one."""
-    line = _first_line(text)
+    line = _without_lead_in(_first_line(text))
     if not line:
         return None
     plain = re.sub(r"\s+", " ", line.casefold()).strip(" .!?")
@@ -114,8 +169,8 @@ def parse_command(text: str, has_context: bool = False) -> Command | None:
     if assign:
         named = assign.group("id")
         if named is None and not has_context:
-            return Command("assign", None, assign.group("name").strip())  # "which task?"
-        return Command("assign", task_id_in(named) if named else None, assign.group("name").strip())
+            return Command("assign", None, unwrap(assign.group("name")))  # "which task?"
+        return Command("assign", task_id_in(named) if named else None, unwrap(assign.group("name")))
 
     pair = _ID_AND_NUMBER.match(line.strip(" .!"))  # "G-0012 70" (v1.4 part 2)
     if pair:
@@ -129,7 +184,7 @@ def parse_command(text: str, has_context: bool = False) -> Command | None:
         verb = " ".join(words[:size])
         rest_words = line.split()[size:]
         if verb in _PERSON_VERBS and rest_words:
-            return Command(_PERSON_VERBS[verb], value=" ".join(rest_words))
+            return Command(_PERSON_VERBS[verb], value=unwrap(" ".join(rest_words)))
         if verb not in _TASK_VERBS:
             continue
         name = _TASK_VERBS[verb]
@@ -141,6 +196,7 @@ def parse_command(text: str, has_context: bool = False) -> Command | None:
             return Command("undo")  # the person's last change, on any task
         elif not has_context or len(line) > _MAX_CONTEXT_CHARS:
             return None
+        rest = unwrap(rest)
         if name == "progress":
             number = re.fullmatch(r"(\d{1,3}(?:[.,]\d+)?)\s*%?", rest.strip())
             if not number:
@@ -151,7 +207,7 @@ def parse_command(text: str, has_context: bool = False) -> Command | None:
             return None  # "cek laporan ini dulu", "terima kasih": not bare commands
         if name == "accept" and rest.strip():
             return None  # "terima G-0012 kasih": accept is the ID alone
-        return Command(name, found, rest.strip())
+        return Command(name, found, rest)
     return None
 
 

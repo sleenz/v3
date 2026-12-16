@@ -342,7 +342,12 @@ def handle_tap(message: Any, person: StaffMember, ctx: Any, now: datetime) -> st
         if action == "done" and task is not None and task.link.strip():
             return _finish(ctx, person, message, Command("done", task_id))  # proof already in
         if not start_conversation(ctx.store, person.name, steps[action], task_id, now):
-            _say(ctx, person, "Ketik saja perintahnya, mis. blocked G-0012 <alasan>.", task_id)
+            _say(
+                ctx,
+                person,
+                "Ketik saja perintahnya, mis. blocked G-0012 nunggu data finance.",
+                task_id,
+            )
             return "tap_no_conversation"
         _say(ctx, person, QUESTIONS[steps[action]].format(task=task_id), task_id)
         return f"tap_ask_{steps[action]}"
@@ -448,7 +453,7 @@ def _notice(event: str, task: Task, note: str, staff: list[StaffMember]
             (
                 doer,
                 f"{task.id} disetujui reviewer. Kirim ke peminta, lalu ketuk Sudah dikirim (atau "
-                f"balas: submitted {task.id} <cara dan waktu>).",
+                f"balas, mis.: submitted {task.id} via email hari ini 15:00).",
                 [(tap_id("sub", task.id), "Sudah dikirim")],  # section 28 (QA6-B11)
             )
         )
@@ -501,7 +506,7 @@ def _notice(event: str, task: Task, note: str, staff: list[StaffMember]
                 (
                     manager,
                     f"{task.doer or 'Assignee'} menolak {task.id} – {task.title}: "
-                    f"{note or '-'}. Kirim 'assign {task.id} to <nama>' untuk "
+                    f"{note or '-'}. Kirim 'assign {task.id} to Budi' untuk "
                     "menyerahkan ke orang lain.",
                     [],
                 )

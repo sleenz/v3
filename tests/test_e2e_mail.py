@@ -16,6 +16,7 @@ from datetime import datetime
 
 import pytest
 
+from tests.e2e_world import UNDO_NOTE
 from tests.mail_e2e import BOT, Mail, Person, Received, staff, xlsx
 
 K = staff("K", "Group Head, Governance Risk and Compliance")  # the Manager
@@ -119,20 +120,9 @@ def test_review_as_the_first_line_works_even_with_gemini_down(mail, entry):
     mail.ai.down()
     command = mail.reply(P, ask, "review G-0001\nHere is the file.", files=[xlsx(POSITION)])
     mail.run(entry)
-    [preview] = mail.replies_to(command)
-    assert preview.text == (
-        "Reply YES to confirm (nothing has changed yet):\n"
-        f"  Kirim G-0001 untuk review ke Staff K – Status G-0001: In Progress → In Review "
-        f"(file: {POSITION})\n"
-        "\nReply NO to cancel. This waits until Wed 02 Dec 19:00.\n"
-    )
-    assert mail.labels(command) == {"GRC/Command"} and mail.task("G-0001").status == "In Progress"
-    mail.later(3)
-    yes = mail.reply(P, preview, "YES")
-    mail.run(entry)
-    [done] = mail.replies_to(yes)
-    assert done.text == "G-0001 sent to Staff K for review.\n"
-    assert mail.task("G-0001").status == "In Review"
+    [done] = mail.replies_to(command)  # typed with its task ID: sent at once, no YES
+    assert done.text == (f"G-0001 sent to Staff K for review (file: {POSITION})." + UNDO_NOTE)
+    assert mail.labels(command) == {"GRC/Command"} and mail.task("G-0001").status == "In Review"
     to_reviewer = mail.last(K, "review requested")
     assert to_reviewer.subject == "[GRC] G-0001 – review requested: Data request"
     assert to_reviewer.file_names == [POSITION]
@@ -167,7 +157,8 @@ def test_replay_first_reply_in_the_assignment_thread_goes_to_review(mail, entry)
     assert mail.task("G-0001").status == "In Review"
     assert mail.last(K, "review requested").file_names == [POSITION]  # THAT file, nothing else
     assert [t.id for t in mail.tasks() if t.id.startswith("G-")] == ["G-0001"]
-    assert mail.replies_to(yes)[0].text == "G-0001 sent to Staff K for review.\n"
+    sent = f"G-0001 sent to Staff K for review (file: {POSITION}).\n"
+    assert mail.replies_to(yes)[0].text == sent
 
 
 @pytest.mark.parametrize("entry", ENTRIES)

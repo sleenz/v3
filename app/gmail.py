@@ -17,7 +17,8 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from email.header import decode_header, make_header
 from email.message import EmailMessage
@@ -27,7 +28,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
-from app import clock, outbox
+from app import clock, outbox, sheets
 from app.extract.attachments import signature_logos
 from app.extract.clean import strip_noise
 from app.models import (
@@ -545,8 +546,8 @@ def task_hint(task_id: str) -> str:
         "its notes). Reply with one line, for example:",
         f"  review {task_id}   (attach the file)",
         f"  {task_id} 70   (progress)",
-        f"  blocked {task_id} <reason>",
-        f"  submitted {task_id} <how and when>",
+        f"  blocked {task_id} waiting for finance data",
+        f"  submitted {task_id} via email today 15:00",
         f"  status {task_id}",
     ])  # fmt: skip
 
@@ -708,6 +709,27 @@ def _thread_reply(
         raise
     except Exception as error:
         _unsent(store, message, error)
+
+
+def _command_files(
+    gmail: GmailClient, store: Any, person: Any, message: GmailMessage, command: Any
+) -> list[Attachment]:
+    """The files a command is sent with: the message's own, or for `review G-xxxx` typed with no
+    file, the file of that person's question that expired ("reply review G-xxxx to send the same
+    file again")."""
+    files = _real_files(message)
+    if command.name == "review" and not files and command.task_id:
+        from app import replies
+
+        earlier = replies.expired_review(store, person.name, command.task_id, clock.now())
+        if earlier is not None:
+            try:
+                files = _real_files(gmail.get_message(earlier.email_id))
+            except GmailAuthError:
+                raise
+            except Exception as error:
+                logger.error("expired_file_missing", extra={"error_type": type(error).__name__})
+    return files
 
 
 def _propose_by_email(
@@ -1024,7 +1046,9 @@ def _stray_answer(
 
 
 ASK_BY_EMAIL = {
-    "blocked_reason": "What is blocking {task}? Reply: blocked {task} <reason>",
+    "blocked_reason": (
+        "What is blocking {task}? Reply, for example: blocked {task} waiting for finance data"
+    ),
     "extension_date": "Which new date for {task}? Reply: extend {task} 20 Nov",
     "done_proof": "Attach the proof and reply: done {task}",
     "review_file": "Which file should the reviewer check? Reply with the file attached, e.g. "
@@ -1116,6 +1140,17 @@ def _understood_email(
         elif kind not in ("list", "help"):
             return False  # "pick" (which task?) is answered by _question_email, with NEW
     keep = [] if new_email else [INBOX]  # a new email stays in the inbox until YES / NO
+    if (
+        kind == "now"
+        and new_email
+        and command is not None
+        and command.name != "undo"
+        and replies.needs_confirmation(command)
+        and not replies.only_the_command(strip_noise(message.body_text))
+    ):
+        # a NEW email whose first line is a command but says more may be a request (D15): it
+        # keeps the YES / NO step, and NO logs it
+        kind = "change"
     if kind == "change" and command is not None and replies.needs_confirmation(command):
         _propose_by_email(gmail, store, message, person, command, intake=new_email)
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, *keep])
@@ -1124,8 +1159,9 @@ def _understood_email(
     if kind in ("change", "now") and command is not None:
         result = run_command(command, CommandContext(
             store=store, gmail=gmail, actor=person, channel="Email", sheet_url=sheet_url,
-            files=_real_files(message), context_task_id=command.task_id or task_id,
-            message_id=message.id))  # fmt: skip
+            files=_command_files(gmail, store, person, message, command),
+            context_task_id=command.task_id or task_id, message_id=message.id,
+            at_once=kind == "now" and replies.needs_confirmation(command)))  # fmt: skip
         _thread_reply(gmail, store, message, result.reply, person.name,
                       result.task_id or "", "command", result.attachments)  # fmt: skip
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
@@ -1537,8 +1573,12 @@ def _email_command(
                       person.name, task_id, "reply")  # fmt: skip
         _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
         return True
-    if command.name in CHANGES and command.name not in ("accept", "decline"):
-        # a typed change waits for YES (section 22, decision 2); accept/decline is the answer.
+    at_once = replies.applies_at_once(command, command.task_id is not None, text) and not (
+        new_email and not replies.only_the_command(text)  # may be a request (D15)
+    )
+    if command.name in CHANGES and command.name not in ("accept", "decline") and not at_once:
+        # a change in plain words waits for YES (section 22, decision 2); accept/decline is the
+        # answer; a command typed with its task ID is applied at once (G-0016).
         # From a new email, NO logs it as a request and it stays in the inbox until answered.
         task_id = command.task_id or context
         _propose_by_email(gmail, store, message, person,
@@ -1547,7 +1587,7 @@ def _email_command(
         _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD] if new_email else [UNREAD, INBOX])
         logger.info("email_command", extra={"kind": command.name, "n_changed": 0})
         return True
-    files = _real_files(message)
+    files = _command_files(gmail, store, person, message, command)
     result = run_command(
         command,
         CommandContext(
@@ -1557,6 +1597,7 @@ def _email_command(
             channel="Email",
             sheet_url=sheet_url,
             files=files,
+            at_once=at_once,
             context_task_id=context,
         ),
     )
@@ -1637,6 +1678,39 @@ def process_inbox(
     return run
 
 
+def _age_seconds(message: GmailMessage) -> float | None:
+    """How long the message had been in the mailbox when it was picked up (None if unknown)."""
+    try:
+        return (clock.now() - message.received_at).total_seconds()
+    except TypeError:  # a message without a time zone: the log line only loses its age
+        return None
+
+
+class _Timeline:
+    """What one message cost: its age when picked up, the time and Sheets calls it took."""
+
+    age_s: float | None = None
+
+
+@contextmanager
+def _timeline() -> Iterator[_Timeline]:
+    """Log one `message_timeline` line per message (numbers only): age when picked up, duration,
+    Sheets API calls. A large `age_s` with a small `duration_ms` means the wait was before the run
+    (push late, cold start, the 10-minute job); a large `duration_ms` is the run itself."""
+    timeline = _Timeline()
+    started, calls = time.monotonic(), sheets.api_call_count()
+    try:
+        yield timeline
+    finally:
+        extra: dict[str, float | int] = {
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "sheet_calls": sheets.api_call_count() - calls,
+        }
+        if timeline.age_s is not None:
+            extra["age_s"] = round(timeline.age_s, 1)
+        logger.info("message_timeline", extra=extra)
+
+
 def _each_message(
     gmail: GmailClient,
     services: Services,
@@ -1655,101 +1729,104 @@ def _each_message(
             logger.info("run_budget_reached", extra={"budget_seconds": budget_seconds})
             break
         run.messages += 1
-        try:
-            message = gmail.get_message(message_id)
-            reason = _ignore_reason(message, bot, config, staff)
-            if reason:
-                _modify(gmail, message.id, [IGNORED_LABEL], [UNREAD])
-                run.ignored += 1
-                logger.info("message_ignored", extra={"reason": reason})
-                continue
-            logged = [i for i in gmail.logged_message_ids(message.thread_id) if i != message.id]
-            fresh = services.store.task_by_source_id(message.id) is None
-            if fresh and _already_applied(services, message.id):
-                # Read again after its label change failed: its change is saved, nothing to
-                # answer (a second answer to a YES would only confuse).
-                _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
-                logger.info("message_already_applied")
-                run.commands += 1
-                continue
-            if fresh and _acceptance_reply(gmail, services, message, sheet_url):
-                run.commands += 1  # YES / NO to "please accept" (section 23)
-                continue
-            if fresh and _email_confirmation(gmail, services, message, sheet_url):
-                run.commands += 1  # YES / NO to a proposed change (section 22)
-                continue
-            if fresh and _manager_edit(gmail, services, message, logged):
-                run.commands += 1  # the Manager changes the sheet by prompt (section 29)
-                continue
-            if fresh and not logged and _outbox_reply(gmail, services, message, sheet_url):
-                run.replies += 1  # a reply to a reminder or notice: AI first (section 22)
-                continue
-            if fresh and _email_command(gmail, services, message, logged, sheet_url):
-                run.commands += 1
-                continue
-            if fresh and not logged and _task_message(gmail, services, message, sheet_url):
-                run.replies += 1  # names an existing task: never a new one (C3)
-                continue
-            if fresh and not logged and _staff_update(gmail, services, message, sheet_url):
-                run.commands += 1  # a new email about an open task (section 24)
-                continue
-            if logged and services.store.task_by_source_id(message.id) is None:
-                task = next((t for t in map(services.store.task_by_source_id, logged) if t), None)
-                if task is not None:  # a reply in the request's own thread (C1)
-                    _hint_or_note(gmail, services, message, task, REPLY_LABEL)
-                else:  # its row is gone or its Source ID was changed: never silent
-                    _thread_reply(gmail, services.store, message, NO_TASK_HINT, "", "", "reply")
-                    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
-                    logger.info("thread_task_missing")
-                run.replies += 1
-                continue
+        with _timeline() as timeline:
+            try:
+                message = gmail.get_message(message_id)
+                timeline.age_s = _age_seconds(message)
+                reason = _ignore_reason(message, bot, config, staff)
+                if reason:
+                    _modify(gmail, message.id, [IGNORED_LABEL], [UNREAD])
+                    run.ignored += 1
+                    logger.info("message_ignored", extra={"reason": reason})
+                    continue
+                logged = [i for i in gmail.logged_message_ids(message.thread_id) if i != message.id]
+                fresh = services.store.task_by_source_id(message.id) is None
+                if fresh and _already_applied(services, message.id):
+                    # Read again after its label change failed: its change is saved, nothing to
+                    # answer (a second answer to a YES would only confuse).
+                    _modify(gmail, message.id, [COMMAND_LABEL], [UNREAD, INBOX])
+                    logger.info("message_already_applied")
+                    run.commands += 1
+                    continue
+                if fresh and _acceptance_reply(gmail, services, message, sheet_url):
+                    run.commands += 1  # YES / NO to "please accept" (section 23)
+                    continue
+                if fresh and _email_confirmation(gmail, services, message, sheet_url):
+                    run.commands += 1  # YES / NO to a proposed change (section 22)
+                    continue
+                if fresh and _manager_edit(gmail, services, message, logged):
+                    run.commands += 1  # the Manager changes the sheet by prompt (section 29)
+                    continue
+                if fresh and not logged and _outbox_reply(gmail, services, message, sheet_url):
+                    run.replies += 1  # a reply to a reminder or notice: AI first (section 22)
+                    continue
+                if fresh and _email_command(gmail, services, message, logged, sheet_url):
+                    run.commands += 1
+                    continue
+                if fresh and not logged and _task_message(gmail, services, message, sheet_url):
+                    run.replies += 1  # names an existing task: never a new one (C3)
+                    continue
+                if fresh and not logged and _staff_update(gmail, services, message, sheet_url):
+                    run.commands += 1  # a new email about an open task (section 24)
+                    continue
+                if logged and services.store.task_by_source_id(message.id) is None:
+                    found = map(services.store.task_by_source_id, logged)
+                    task = next((t for t in found if t), None)
+                    if task is not None:  # a reply in the request's own thread (C1)
+                        _hint_or_note(gmail, services, message, task, REPLY_LABEL)
+                    else:  # its row is gone or its Source ID was changed: never silent
+                        _thread_reply(gmail, services.store, message, NO_TASK_HINT, "", "", "reply")
+                        _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                        logger.info("thread_task_missing")
+                    run.replies += 1
+                    continue
 
-            if (
-                fresh
-                and _staff_sender(services.store, message) is None
-                and _may_be_update(message)
-                and replies_looks_question(message)
-                and _offer_new_request(gmail, services.store, message, message.sender_email)
-            ):
-                run.replies += 1  # a question from an allowed sender: logged only on NEW
+                if (
+                    fresh
+                    and _staff_sender(services.store, message) is None
+                    and _may_be_update(message)
+                    and replies_looks_question(message)
+                    and _offer_new_request(gmail, services.store, message, message.sender_email)
+                ):
+                    run.replies += 1  # a question from an allowed sender: logged only on NEW
+                    continue
+                if fresh and not _may_log_request(services.store, config, message):
+                    # In Staff but not an allowed sender: answered, never logged (D16)
+                    _thread_reply(gmail, services.store, message, request_refusal(config), "", "",
+                                  "reply")  # fmt: skip
+                    _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
+                    logger.info("request_refused")
+                    run.replies += 1
+                    continue
+                result = process_request(_raw_request(message), services)
+            except (GmailAuthError, SchemaError):
+                raise
+            except Exception as error:
+                run.failed += 1
+                count = _record_failure(services, message_id, error)
+                logger.warning(
+                    "request_failed", extra={"error_type": type(error).__name__, "failures": count}
+                )
+                if count >= MAX_FAILURES:
+                    # Stop retrying it; it stays in the inbox for a person (alert, section 11).
+                    _modify(gmail, message_id, [FAILED_LABEL], [UNREAD])
+                    run.gave_up += 1
+                    logger.error("request_gave_up", extra={"failures": count})
                 continue
-            if fresh and not _may_log_request(services.store, config, message):
-                # In Staff but not an allowed sender: answered, never logged (D16)
-                _thread_reply(gmail, services.store, message, request_refusal(config), "", "",
-                              "reply")  # fmt: skip
-                _modify(gmail, message.id, [REPLY_LABEL], [UNREAD, INBOX])
-                logger.info("request_refused")
-                run.replies += 1
-                continue
-            result = process_request(_raw_request(message), services)
-        except (GmailAuthError, SchemaError):
-            raise
-        except Exception as error:
-            run.failed += 1
-            count = _record_failure(services, message_id, error)
-            logger.warning(
-                "request_failed", extra={"error_type": type(error).__name__, "failures": count}
-            )
-            if count >= MAX_FAILURES:
-                # Stop retrying it; it stays in the inbox for a person (alert, section 11).
-                _modify(gmail, message_id, [FAILED_LABEL], [UNREAD])
-                run.gave_up += 1
-                logger.error("request_gave_up", extra={"failures": count})
-            continue
-        # Only now, with the row written: acknowledge in the thread, then label, read, archive
-        # (D15). If the label change fails, the next run finds the row by Source ID.
-        try:
-            gmail.reply(message, acknowledgement_email(result, message), config.sender_name)
-        except GmailAuthError:
-            raise
-        except Exception as error:
-            run.ack_failed += 1
-            logger.error(
-                "ack_failed",
-                extra={"task_id": result.task_id, "error_type": type(error).__name__},
-            )
-        _modify(gmail, message.id, [LOGGED_LABEL], [UNREAD, INBOX])
-        if result.created:
-            run.created += 1
-        else:
-            run.duplicates += 1
+            # Only now, with the row written: acknowledge in the thread, then label, read, archive
+            # (D15). If the label change fails, the next run finds the row by Source ID.
+            try:
+                gmail.reply(message, acknowledgement_email(result, message), config.sender_name)
+            except GmailAuthError:
+                raise
+            except Exception as error:
+                run.ack_failed += 1
+                logger.error(
+                    "ack_failed",
+                    extra={"task_id": result.task_id, "error_type": type(error).__name__},
+                )
+            _modify(gmail, message.id, [LOGGED_LABEL], [UNREAD, INBOX])
+            if result.created:
+                run.created += 1
+            else:
+                run.duplicates += 1

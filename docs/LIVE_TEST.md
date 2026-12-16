@@ -305,3 +305,29 @@ Run on the DEV sheet; Gemini up unless stated.
 | R4 | Doer | Reply to the morning reminder (it lists two tasks) with text the bot can't read, e.g. `ok noted` | "Which task? Reply with its ID." and both tasks; no `G-0012` example | |
 | R5 | Reviewer, Gemini down (ask IT to switch the key off) | `revisi, totalnya salah` in the review thread, then `YES` | A preview, then "returned" with notes "totalnya salah" | |
 | R6 | Doer | `70%` in a task thread; if the mail app shows a delivery error or the bot was restarted at that moment, check the thread | One preview only, never two | |
+
+## Speed, one YES, typed commands at once (DESIGN section 35)
+
+Run on the DEV sheet. **Note for the older rows above:** a command typed with its task ID (the
+`[Gemini off: …]` forms) is now applied at once; no `YES` is needed, and the reply ends "Reply UNDO
+within 24 hours to reverse it." (`approve`, `return` and extension decisions say "This can't be
+undone" instead). Plain words and commands without an ID still get the preview and `YES`.
+
+| # | Who, from which account | Sends | Expected | Pass / Fail |
+|---|---|---|---|---|
+| G1 | Doer | Reply to the assignment: `G-xxxx 60` | At once "G-xxxx progress 60%." + "Reply UNDO within 24 hours to reverse it." No "Reply YES". Progress 60% in Master | |
+| G2 | Doer | Then `UNDO` | Progress back to the old value; ProgressLog has both rows | |
+| G3 | Doer | Reply with the file: `review G-xxxx` | At once "G-xxxx sent to <Reviewer> for review (file: <name>)." The reviewer's email carries that file. No "Reply YES" | |
+| G4 | Doer | Reply with **no** file: `review G-xxxx` | "Attach the file to review G-xxxx…". Status unchanged | |
+| G5 | Doer, Gemini up | Reply with the file: `sudah selesai, tolong dicek`, then `Yes!` | One preview, then one "sent for review". Never a second preview. Also try `yes pls`, `ok yes`, `ya sudah`, `iya` | |
+| G6 | Reviewer | Reply to "review requested": `return G-xxxx <tolong update tanggalnya ke 2027>` | At once; "can't be undone". Review notes = `tolong update tanggalnya ke 2027` (no `<` `>`). The Doer is told | |
+| G7 | Reviewer | `approve G-xxxx` | At once; Status Approved; the Doer's email says `submitted G-xxxx via email today 15:00` as the example, with no `<…>` anywhere | |
+| G8 | Doer, task Approved | Reply in its thread: `Already submitted via whatsapp` (try Gemini on and off) | Preview "Approved → Done: submitted by WhatsApp on <now>", then `YES`: Done; Manager and Owner told "How: WhatsApp" | |
+| G9 | Doer, task Approved | New email `Submitted g-xxxx via whatsapps` (lower-case ID) | At once Done, WhatsApp, now | |
+| G10 | Doer, task Approved | `sudah submitted` (no method) | "How and when?" with the example; status unchanged | |
+| G11 | Support member | `review G-xxxx` with a file | At once: "…only <Doer> can do that." Nothing to confirm; status unchanged | |
+| G12 | Anyone from the team | Reply to any bot email and read it end to end | No `<reason>`, `<how and when>`, `<what to change>` or `<name>` anywhere | |
+| G13 | The person who watches the logs | Send one of the above and open Logs Explorer | One `message_timeline` line per message with `age_s`, `duration_ms`, `sheet_calls`; one `gmail_run_start` with `job_is_push` true. If `age_s` is large and `duration_ms` is small, the wait was before our code (push or cold start) | |
+
+Timing target: the answer arrives within 30 seconds of sending. Write down the send and answer
+times for G1, G3 and G8 and report them; this is the only way to see whether the target is met.

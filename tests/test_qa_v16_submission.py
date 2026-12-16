@@ -374,7 +374,7 @@ def test_same_message_applies_once():
 # --- 2b. by email --------------------------------------------------------------------------------
 
 
-def test_typed_command_by_email_waits_for_yes_and_proof_is_kept():
+def test_typed_command_by_email_applies_at_once_and_proof_is_kept():
     services = make()
     gmail = FakeGmailClient()
     task_id = add(services)
@@ -384,14 +384,9 @@ def test_typed_command_by_email_waits_for_yes_and_proof_is_kept():
                   body_text=f"submitted {task_id} hardcopy ke OJK hari ini 15:30",
                   attachments=[receipt])  # fmt: skip
         process_inbox(gmail, services)
-        ask = gmail.replies[-1][1].text
-        assert "Reply YES" in ask
-        assert f"{task_id} sudah dikirim (Hardcopy, 26 Oct 2026 15:30)" in ask
-        assert "Approved → Done" in ask
-        assert get(services, task_id).status == "Approved"  # nothing yet
-        gmail.add("qa-e2", thread_id="thread-qa-e1", sender_email="staff.p@example.com",
-                  subject=f"Re: {task_id} terkirim", body_text="YES")  # fmt: skip
-        process_inbox(gmail, services)
+        said = gmail.replies[-1][1].text  # typed with its ID: no YES
+        assert "Reply YES" not in said and "Reply UNDO within 24 hours" in said
+        assert "submitted by hardcopy on Mon 26 Oct 2026 15:30" in said
     saved = get(services, task_id)
     assert (saved.status, saved.submission_method) == ("Done", "Hardcopy")
     assert naive(saved.submitted_at) == datetime(2026, 10, 26, 15, 30)
@@ -505,7 +500,7 @@ def test_approved_listed_every_morning_until_done():
     gmail = FakeGmailClient()
     task_id = add(services, **{"Due date": MONDAY + timedelta(days=20)})
     monday = morning_mail(services, gmail, MONDAY)
-    assert "Approved: submit it, then reply: submitted" in monday and task_id in monday
+    assert "Approved: submit it, then reply, for example: submitted" in monday and task_id in monday
     tuesday = morning_mail(services, gmail, MONDAY + timedelta(days=1))
     assert "Approved: submit it" in tuesday and task_id in tuesday
     submit(services, gmail, task_id, "via email", when=at(MONDAY + timedelta(days=1), 11))
@@ -523,8 +518,9 @@ def test_returned_listed_until_back_in_review_and_not_stale():
     assert "Returned with feedback: revise and send review" in text and task_id in text
     assert "Not updated for" not in text
     tuesday = MONDAY + timedelta(days=1)
+    revised = Attachment(filename="Revised.xlsx", mime="application/vnd.ms-excel", data=b"x")
     ctx = CommandContext(store=services.store, gmail=gmail, actor=person(services, "Staff P"),
-                         channel="Email", message_id="qa-review-1")  # fmt: skip
+                         channel="Email", message_id="qa-review-1", files=[revised])  # fmt: skip
     with clock.freeze(naive(at(tuesday, 9))):
         assert run_command(Command("review", task_id), ctx).changed
     text = morning_mail(services, gmail, tuesday + timedelta(days=1))
@@ -832,7 +828,7 @@ def test_email_approved_and_returned_notices_tell_the_next_step():
             ),
         )
     approved, returned = sent_to(gmail, "staff.p@example.com")
-    assert first in approved.subject and f"submitted {first} <how and when>" in approved.text
+    assert first in approved.subject and f"submitted {first} via email today 15:00" in approved.text
     assert "Review notes: Tambah tabel 3" in returned.text
     assert f"review {second}" in returned.text
 

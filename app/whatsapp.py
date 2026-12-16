@@ -86,8 +86,8 @@ DEFAULT_DUE_FLAG = "No deadline found, default used"
 HELP_TEXT = (
     "I log GRC requests into the tracker.\n"
     "• Forward a request (text, PDF or photo). I log it 30 seconds later.\n"
-    "• Within those 30 seconds you can send *PROMPT: Assign this to <name>*, add "
-    "*reviewer <name>* and *deadline 20 Nov* or *deadline 3 days from now*, or other notes, "
+    "• Within those 30 seconds you can send *PROMPT: Assign this to Budi*, add "
+    "*reviewer Sari* and *deadline 20 Nov* or *deadline 3 days from now*, or other notes, "
     "e.g. *PROMPT: this is the ATMR report*.\n"
     "• After logging I ask you to confirm the deadline: reply *YES* or the correct date.\n"
     "• *my tasks* – your open tasks. *help* – this message.\n"
@@ -853,7 +853,8 @@ def _handle_reply(
         return None
     assert command is not None
     if kind == "now" or not replies.needs_confirmation(command):
-        return _run_now(message, person, ctx, command)
+        return _run_now(message, person, ctx, command, at_once=kind == "now"
+                        and replies.needs_confirmation(command))  # fmt: skip
     task = next((t for t in all_tasks if t.id == command.task_id), None)
     if task is not None:  # C13/C14: a change that would be refused is answered now, no preview
         problem = refusal(command, task, person, staff, now.date())
@@ -879,13 +880,20 @@ def _handle_reply(
     return f"confirm_{command.name}"
 
 
-def _run_now(message: WAMessage, person: StaffMember, ctx: WaContext, command: Command) -> str:
+def _run_now(
+    message: WAMessage,
+    person: StaffMember,
+    ctx: WaContext,
+    command: Command,
+    at_once: bool = False,
+) -> str:
     files, failed = _download(ctx, message.media)
     result = run_command(
         command,
         CommandContext(store=ctx.store, gmail=ctx.gmail, actor=person, channel="WhatsApp",
                        sheet_url=ctx.sheet_url, files=files, context_task_id=command.task_id,
-                       message_id=message.id, wa=ctx.wa),  # type: ignore[arg-type]
+                       message_id=message.id, wa=ctx.wa,  # type: ignore[arg-type]
+                       at_once=at_once),
     )  # fmt: skip
     reply = result.reply
     if failed:
