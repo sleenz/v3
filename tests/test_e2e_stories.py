@@ -496,11 +496,16 @@ def test_story8_with_gemini_down_return_works_and_the_doer_is_reminded(mail):
     _returned_and_reminded(mail)
 
 
-@pytest.mark.parametrize("text", ["ok approved", "revisi, totalnya salah"])
-def test_story8_with_gemini_down_the_reviewers_plain_words_get_a_hint(mail, text):
+def test_story8_with_gemini_down_ok_approved_gets_a_hint(mail):
     review = in_review(mail, "down")
     at(mail, 15, 0)
-    gets_a_hint(mail, J, review, text)
+    gets_a_hint(mail, J, review, "ok approved")
+
+
+def test_story8_with_gemini_down_a_comma_after_the_verb_still_returns_it(mail):
+    """C16: "revisi, totalnya salah" is the command "revisi totalnya salah"."""
+    verdict_by_command(mail, "down", "revisi, totalnya salah")
+    _returned_and_reminded(mail)
 
 
 # --- Story 9: "udah dikirim ke OJK tadi jam 3 via email" -----------------------------------------

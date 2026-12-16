@@ -578,3 +578,16 @@ def test_a_sheet_without_the_new_columns_keeps_working_and_says_what_to_add():
     assert "missing a column" in result.reply and "Review file" in result.reply
     assert get(store, "G-0001").status == "Not Started"
     assert any("Review file" in w for w in main_module.missing_review_columns(store))
+
+
+def test_a_comma_after_the_verb_is_still_the_command():
+    """C16: people write "revisi, totalnya salah" and "return, the totals are wrong"."""
+    from app.commands import Command, parse_command
+
+    assert parse_command("revisi, totalnya salah", has_context=True) == Command(
+        "return", None, "totalnya salah"
+    )
+    assert parse_command("return G-0001, the totals are wrong") == Command(
+        "return", "G-0001", "the totals are wrong"
+    )
+    assert parse_command("approve, thanks", has_context=True) is None  # not a bare command
