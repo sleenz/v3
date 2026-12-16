@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 METHODS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Hardcopy", ("hardcopy", "hard copy", "fisik", "kurir", "courier", "diantar", "antar",
-                  "by hand")),
-    ("WhatsApp", ("whatsapp", "wa")),
-    ("Email", ("email", "e-mail", "surel", "mail", "gmail")),
+    ("Hardcopy", ("hardcopy", "hard copy", "hard-copy", "fisik", "kurir", "courier", "diantar",
+                  "antar", "by hand")),
+    ("WhatsApp", ("whatsapp", "whatsapps", "whatsap", "whatsaap", "watsap", "watsapp", "wasap",
+                  "wa", "w/a", "wapp")),
+    ("Email", ("email", "emails", "e-mail", "e mail", "surel", "mail", "gmail")),
     ("Portal", ("portal", "online", "sistem", "system", "website", "aplikasi", "upload",
                 "uploaded", "diunggah")),
     ("Fax", ("fax", "faks")),

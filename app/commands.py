@@ -52,7 +52,8 @@ _TASK_VERBS: dict[str, CommandName] = {
     "note": "note", "catatan": "note",
     "accept": "accept", "terima": "accept", "terima tugas": "accept",
     "decline": "decline", "tolak tugas": "decline",
-    "submitted": "submitted", "sudah submit": "submitted",
+    "submitted": "submitted", "submit": "submitted", "submited": "submitted",
+    "sudah submit": "submitted",
     "sudah dikirim": "submitted", "dikirim": "submitted", "terkirim": "submitted",
     "sudah kirim": "submitted",
     "status": "status", "how is": "status", "how's": "status", "gimana": "status",
@@ -137,9 +138,27 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
 
 
+_SUBMITTED_OPENERS = ("submitted", "submit", "submited", "dikirim", "terkirim")
+_LEAD_IN = re.compile(
+    r"^(?:(?:i|we|saya|kami)(?:'ve|'m| have| am)?|already|just|udah|sudah|telah|tadi|"
+    r"ok(?:ay)?|siap|ya|yes)[\s,]+",
+    re.I,
+)
+
+
+def _without_lead_in(line: str) -> str:
+    """ "Already submitted via whatsapp" → "submitted via whatsapp": a few lead-in words are
+    dropped, and only when a submission verb follows, so no other command changes."""
+    core = line
+    while _LEAD_IN.match(core):
+        core = _LEAD_IN.sub("", core, count=1)
+    first = core.split(" ", 1)[0].strip(",;:").casefold() if core else ""
+    return core if core != line and first in _SUBMITTED_OPENERS else line
+
+
 def parse_command(text: str, has_context: bool = False) -> Command | None:
     """The command in the first line of `text`, or None when it is not one."""
-    line = _first_line(text)
+    line = _without_lead_in(_first_line(text))
     if not line:
         return None
     plain = re.sub(r"\s+", " ", line.casefold()).strip(" .!?")
